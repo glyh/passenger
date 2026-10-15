@@ -95,11 +95,29 @@ machine `/usr/bin/google-chrome-stable` ends in
 
 so an exec does not change the pid -- and the fresh-session measurement above
 confirms it, since the recorded `chromePid` *is* `/opt/google/chrome/chrome`.
-Chrome relaunching itself mid-session is the shape that fits, but nothing here
-watches for it. A poll was left running against the live session to catch the
-moment the recorded pid dies while a browser for the same profile keeps
-serving; **its output belongs in this ticket when it lands**, and until then
-this section stands.
+Chrome relaunching itself mid-session was the shape that fitted, and **it was
+tested and did not happen.** A poll watched `session.env`'s `chromePid` for a
+full hour on a healthy session -- 21:59:50 to 23:00 -- and the pid never died:
+`session: live`, `vnc: serving 127.0.0.1:5900` throughout. So this is **not
+decay**. A session left alone does not go stale, and whatever produces the
+broken state is an event.
+
+**The event that fits the numbers is a double start.** In the broken state the
+recorded pids and the live ones were all within a few of each other:
+
+    recorded (all DEAD)     live (serving)
+    compositor 3666314      sway   3666313
+    chrome     3666626      chrome 3666594
+
+That is what two sessions starting in the same moment look like, one of them
+losing the bind on 5900. The codebase already knows the shape -- `Launch.res:178`
+("port would lose the bind, leaving the *stale* wayvnc serving an empty..."),
+`Browser.res:114`, and `NestedSessions.reapStale` all exist for it.
+
+**That is a hypothesis, not a measurement** -- it was reached after the fact
+from pid arithmetic, and `session.log` cannot settle it because every start
+truncates that file. What would settle it is a probe that records how many
+sessions are up, not which one a file remembers.
 
 `compositor_pid` diverges the same way (in the broken session: recorded 3666314,
 live 3666313) -- a second instance of the same predicate, not a second cause.
