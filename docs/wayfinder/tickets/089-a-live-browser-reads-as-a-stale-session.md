@@ -1,0 +1,138 @@
+---
+id: 089
+title: A live browser reads as a stale session, so showBrowser reports NO_PRESENTER with the wrong cause
+labels: [wayfinder:task]
+status: open
+assignee:
+blocked_by: []
+---
+
+## Question
+
+A session whose browser is alive and being used is classified `stale`, because
+liveness is decided by a pid read out of `session.env` — and that pid is not the
+browser's. Everything downstream follows from that one predicate:
+
+    let sessionAlive = session => isAlive(session.chromePid)   // NestedSessions.res:126
+    let live = () => current()->Option.filter(sessionAlive)    // NestedSessions.res:193
+
+- `browserStatus.session` reads `"stale"` (`Main.res:552`)
+- `browserStatus.vnc` reads `none` — which 086 defined as *a configuration with
+  no nested session at all*, and this machine has one
+- `Present.select()` finds no available `window` presenter, falls through to
+  `none`, and `Present.res:242` raises `NO_PRESENTER` — message: "no live
+  browser session" — **before `requireVnc()` runs**
+
+That last line is the cost. 086 built `VNC_NOT_SERVING` so that a handoff with
+no VNC behind it would name the endpoint, the recorded wayvnc pid, the core
+file and `session.log`. On this path it never runs. The caller is told the
+browser session is gone — which is false — and the one remedy that message
+suggests, starting a fresh browser, cannot help.
+
+This is not 086 (the silence around a missing VNC) and not 087 (the PATH that
+picks a wayvnc that segfaults on connect). Both can be true, both can be fixed,
+and this still happens.
+
+## Repro
+
+On this machine, 2026-10-15, with a session up and serving `script` calls:
+
+    $ . ~/.local/share/passenger/session.env
+    $ echo $chrome_pid                       # 3666626
+    $ ps -p $chrome_pid                      # (nothing) -> DEAD
+    $ pgrep -af 'user-data-dir=/home/lyh/.local/share/passenger/chrome-profile'
+    3666594 /opt/google/chrome/chrome --ozone-platform=wayland \
+            --remote-debugging-port=9222 --user-data-dir=.../chrome-profile
+
+    $ ps -p $compositor_pid                  # 3666314 -> DEAD
+    $ pgrep -a sway
+    3666313 sway -c /home/lyh/.local/share/passenger/sway.conf
+
+`passenger_script` kept working throughout — Playwright attaches to the CDP port
+and never consults this record. So the browser is live by every measure except
+the one the tool uses:
+
+    showBrowser    -> NO_PRESENTER, "no live browser session"
+    browserStatus  -> daemon: up, session: stale, vnc: none, viewer: down,
+                      tabs: 6 open, screenClaims: 1
+
+### The same machine, a fresh session (measured the same day)
+
+After the browser was killed and started again by hand, every field the broken
+state had wrong reads right:
+
+    . ~/.local/share/passenger/session.env
+    ps -p $compositor_pid   # 3674468 sway -c .../sway.conf
+    ps -p $chrome_pid       # 3674625 /opt/google/chrome/chrome --ozone-platform=wayland \
+                            #   --remote-debugging-port=9222 --user-data-dir=.../chrome-profile
+    ps -p $vnc_pid          # 3674485 wayvnc --render-cursor --websocket -o HEADLESS-1 ...
+
+    showBrowser    -> opened google-chrome-stable on http://127.0.0.1:6080/?ws=127.0.0.1:5900
+    browserStatus  -> session: live, vnc: serving 127.0.0.1:5900, viewer: up
+
+**The record is written correctly.** All three pids name live processes at
+session start, and the recorded `chromePid` *is* the browser's own main process
+(`/opt/google/chrome/chrome` -- which is the pid the wrapper's `exec` preserved,
+not an intermediate). The divergence happens **later in the session's life**, on
+a record nothing rewrites.
+
+That is also why "record the right pid" cannot be the fix, and the fresh
+measurement is what settles it: the pid that is right at write time is the very
+one that goes stale.
+
+`screenClaims: 1` appears in *both* states -- including with `daemon: down`
+before anything had been started -- and it survived a full kill and restart of
+ the browser. It is not in memory: `lanes.db` has a `screen_claims` table, so a
+leaked claim is durable. [079](079-a-forgotten-lane-cannot-be-reclaimed.md) may
+already carry that half; it is listed here because both states reported it.
+
+## What has not been established
+
+**What replaces the browser process, and when.** Not the launcher: on this
+machine `/usr/bin/google-chrome-stable` ends in
+
+    exec /opt/google/chrome/google-chrome $CHROME_USER_FLAGS "$@"
+
+so an exec does not change the pid -- and the fresh-session measurement above
+confirms it, since the recorded `chromePid` *is* `/opt/google/chrome/chrome`.
+Chrome relaunching itself mid-session is the shape that fits, but nothing here
+watches for it. A poll was left running against the live session to catch the
+moment the recorded pid dies while a browser for the same profile keeps
+serving; **its output belongs in this ticket when it lands**, and until then
+this section stands.
+
+`compositor_pid` diverges the same way (in the broken session: recorded 3666314,
+live 3666313) -- a second instance of the same predicate, not a second cause.
+
+## Why the fix is not "record the right pid"
+
+A pid captured from `$!` is bookkeeping about an intention. What is wanted is an
+observation, and this codebase already has the shape: 086 had `isListening`
+probe the VNC endpoint rather than trust `session.vncPort`. The same move here
+is to ask whether anything holds the profile or the CDP port — both of which are
+in the process table and in `/proc` no matter how many processes were forked on
+the way in.
+
+## What to decide
+
+- **Observation, not bookkeeping.** Is an `isListening`-style probe of the CDP
+  port, or a `/proc` scan for the profile, the liveness predicate — with
+  `chromePid` demoted to a hint? That fixes the class, not this instance.
+- **Should `vnc` report `dead` here?** 086's Answer fixes `none` as "no nested
+  session at all". A readable record whose browser is not alive is `dead`.
+  Reporting `none` makes the field assert the machine has no session.
+- **Which check goes first?** `NO_PRESENTER` currently wins over
+  `VNC_NOT_SERVING` on a machine that has a session record. Ordering the VNC
+  diagnosis ahead of the no-session one is what makes 086 reachable here at all.
+- **Teardown.** `stopAll` (`NestedSessions.res:426`) SIGTERMs
+  `[session.vncPid, session.compositorPid]` — two pids measured dead, while the
+  compositor they name is running. Whether that falls out of the same
+  observation or needs its own ticket is part of this one.
+
+## How it was found
+
+2026-10-15, this machine, from an agent asked to get a human past 京东's PC
+login wall so a review could be read. `showBrowser` failed three times with
+`NO_PRESENTER` in the same minutes as the agent's own `script` calls succeeded
+against the same browser — the tell being that the tool's account of the browser
+and the tool's actual use of it cannot both be right.
