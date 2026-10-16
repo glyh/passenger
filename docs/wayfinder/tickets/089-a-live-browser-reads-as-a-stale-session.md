@@ -3,7 +3,7 @@ id: 089
 title: A live browser reads as a stale session, so showBrowser reports NO_PRESENTER with the wrong cause
 labels: [wayfinder:task]
 status: open
-assignee:
+assignee: lyh (via Claude)
 blocked_by: []
 ---
 
