@@ -123,7 +123,13 @@ let start = async (~hidden=true) =>
     let argv = [
       Config.chromeBin.contents,
       `--remote-debugging-port=${Config.cdpPort.contents->Int.toString}`,
-      `--user-data-dir=${Config.profileDir()}`,
+      // Built from the one definition rather than spelled again here: this flag
+      // is also what `sessionAlive` scans /proc for, and a launch that spelled
+      // the profile differently from the scan would match nothing at all -- a
+      // live browser judged stale, which is ticket 089's symptom with a new
+      // cause. The reaper's copy of this fragment was pointed at the same
+      // definition when ticket 089 landed; this was the other one left behind.
+      NestedSessions.browserProfileArg(),
       "--no-first-run",
       "--no-default-browser-check",
     ]
