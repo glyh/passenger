@@ -3,9 +3,66 @@ id: 087
 title: The session takes whatever wayvnc is on PATH
 labels: [wayfinder:task]
 status: open
-assignee:
+assignee: lyh (via Claude)
 blocked_by: []
 ---
+
+## Rulings — recorded 2026-10-16
+
+**1. `PASSENGER_WAYVNC` is opt-in; unset means PATH, and PATH is then checked.**
+There is no default that names a nix store path — a default pointing into the
+flake is wrong the moment someone ships without nix, which is exactly
+[083](083-one-file-with-bun.md)'s point. So: unset `PASSENGER_WAYVNC` keeps
+today's resolution (bare `wayvnc` off the spawning process's `PATH`), and the
+check is what protects that path. Set, it names an absolute path, the shape
+`PASSENGER_CHROME` / `Config.chromeBin` already has.
+
+This is why "pin it by absolute path" was the tempting answer and is not this
+one: pinning replaces one environment-dependent answer with another
+environment-dependent default. The owner's symlink at `~/.local/bin/wayvnc`
+stops being a workaround and becomes just another way of naming a good build.
+
+**2. The check is a deny-list read off `--version`, keyed on the `neatvnc`
+line.** Measured 2026-10-16, which is more than this ticket knew when it was
+written — `wayvnc --version` reports the library that actually contains the bug:
+
+    /usr/bin/wayvnc   wayvnc: v0.10.2-bb83745 (makepkg)      <- segfaults
+                      neatvnc: v1.0.3-783437a (makepkg)
+                      aml: v1.0.0-0-g685035c (makepkg)
+
+    flake wayvnc      wayvnc: 0.10.1                          <- works
+                      neatvnc: 1.0.1
+
+So the refused set is the released neatvnc line this ticket's own root cause
+describes: `8e0d2260` is master-only, and "`v1.0.2` still declares the
+4-argument `crypto_hash_many`" means 1.0.2 *and* 1.0.3 are the versions known
+to carry it. Refuse those two, name the reason and the remedy
+(`PASSENGER_WAYVNC`) in the error, and say in the comment that this is a policy
+about someone else's bug with an expiry — the entry goes when a released
+neatvnc carries the fix.
+
+**It fails open.** Unparseable or absent `--version` output is *allowed*, not
+refused: a deny-list refuses what it recognises, and `PASSENGER_WAYVNC` is
+opt-in so it will get pointed at wrappers and at other VNC servers that print
+nothing at all. A check that refused those would turn the escape hatch into a
+way to brick the tool.
+
+**3. The refusal happens in `plan`, and must not happen in `available`.**
+`Launch.nested.available` (`Launch.res:171`) answering false does not refuse a
+session — it hands the job to the next backend, which is the *visible* browser
+on the human's own desktop. "Refuse the start" quietly becoming "start a
+visible Chrome instead" is worse than the bug. So: a wayvnc that is **missing**
+keeps today's behaviour (not available, fall back), and a wayvnc that is
+**present but known-bad** refuses loudly with a named error out of `plan`.
+
+**4. The resolved path is written into the generated script.**
+`assets/session/session.sh:17` runs the bare word `wayvnc`; it becomes a
+placeholder like `{chrome}` is, filled from the resolved path in
+`Launch.nested.plan`. This is forced rather than chosen — with the override
+unset it makes the script's PATH question and `available()`'s PATH question the
+same question, and with it set it is the only thing that makes the override do
+anything at all. It also means a reader of the generated script can see which
+build the session got, which is the one fact that was missing for two sessions.
 
 ## Question
 
