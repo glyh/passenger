@@ -2,7 +2,7 @@
 id: 089
 title: A live browser reads as a stale session, so showBrowser reports NO_PRESENTER with the wrong cause
 labels: [wayfinder:task]
-status: open
+status: closed
 assignee: lyh (via Claude)
 blocked_by: []
 ---
@@ -219,3 +219,63 @@ login wall so a review could be read. `showBrowser` failed three times with
 `NO_PRESENTER` in the same minutes as the agent's own `script` calls succeeded
 against the same browser — the tell being that the tool's account of the browser
 and the tool's actual use of it cannot both be right.
+
+## Answer
+
+**Closed: liveness is an observation of the profile, and `vnc` reports `dead`.**
+Implementation `1e4345e`, cases `104a478`, merged `2f30d3f`; suite **154 → 157**,
+all passing. `npm test` run by the integrator at the merge, not taken on the
+fork's word.
+
+**What changed.** `NestedSessions.browserProfileArg()` is now the one definition
+of `--user-data-dir=<Config.profileDir()>`; `sessionAlive` is
+`pidsRunning(browserProfileArg())->Array.length > 0`, keeping the
+`session => bool` signature so `live()` and `reapStale` are unchanged. A pid in
+the record is bookkeeping about an intention and the question is about the
+machine; `chromePid` is demoted to a hint — `requireVnc`'s coredump attribution
+and error detail still name it, and so does `stopAll`. `Present.vncProbe` keys
+`Absent` on `NestedSessions.current()` — no *record* — instead of on `live()`,
+so a readable record whose endpoint answers nothing is `Dead`, and `none` again
+means what 086's Answer says it means.
+
+The ordering needed no change and is now asserted instead: `requireVnc()`
+already ran at `Present.res:228`, before the `live->Option.isNone` branch — but
+it could only throw on `Dead`, which the old predicate made unreachable for a
+record whose browser pid had gone, so on the path that cost this ticket it never
+ran.
+
+**Boyscout on the way past.** `Browser.res`'s launch argv built the same flag a
+second time, so the launch spelling and the scan could still drift — which is
+089's symptom with a new cause. The integration commit (`1120233`) points it at
+the same definition; the reaper's copy was done in `1e4345e`.
+
+**Evidence.** Three new cases: dead pids with a real process holding the profile
+read `live()` (the measured state); two real processes prove the *viewer*'s
+profile (`Config.viewerProfile()`) is not matched, since a scanner that matched
+both would keep a session live on the strength of a viewer; and a record whose
+browser pid has gone reads `vncState() == "dead"` with `VNC_NOT_SERVING`, while
+`window.present` on that state refuses with `VNC_NOT_SERVING` and *not*
+`NO_PRESENTER` (`viewerBrowser` is poisoned in that case so a regression cannot
+open a window on a developer's desktop). The case that asserted the old rule —
+"a session whose chrome is gone is not live" — was **rewritten, not deleted**:
+its rule changed, and case-for-case fidelity to the old suite is not the goal.
+Six `NestedSessions.alive := (_ => true)` stubs in `Present_test.res` were
+deleted rather than left to mislead: after this change they decided nothing.
+
+**Not done, deliberately.** Teardown is [090](090-teardown-kills-pids-that-are-already-dead.md):
+`stopAll` still SIGTERMs the two recorded pids this ticket measured dead while
+the compositor they name runs. And the **event** that replaces the browser
+process is still not established — this ticket replaces a bookkeeping number
+with an observation and never depended on knowing the instance; an hour of
+polling still shows a healthy session does not decay into this.
+
+**Limits worth knowing.** The predicate is a substring match over
+`/proc/<pid>/cmdline`, so a process that merely *mentions* the profile path in
+its argv — a hand-run `grep`, say — reads the session as live. That is the price
+of an observation that survives any number of forks or re-execs on the way in,
+and it is the same bet `Reaper.takeDown` already makes. `live()` is now
+O(processes) where it used to be one `read`; it is reached from `browserStatus`,
+`Present.endpoint`, the presenters and `reapStale` on a cold start, and not from
+the per-`script` path. And `Serving` is still reachable with a dead browser — a
+record plus a wayvnc bound to a compositor nothing is in — which is the black
+screen and not this ticket; on that state `NO_PRESENTER` is telling the truth.

@@ -86,6 +86,28 @@ get](tickets/020-how-thin-can-this-layer-get.md).
 
 <!-- one line per closed ticket -->
 
+- [A live browser reads as a stale session, so showBrowser reports NO_PRESENTER with the wrong cause](tickets/089-a-live-browser-reads-as-a-stale-session.md)
+  — **closed: liveness is an observation of the profile, and `vnc` says `dead`.**
+  The recorded `chrome_pid` was bookkeeping about an intention — measured dead
+  while a live Chrome held `chrome-profile` and answered `script` calls the whole
+  while — so `browserStatus` read `session: stale, vnc: none` and `showBrowser`
+  refused with `NO_PRESENTER`, "no live browser session", on a working browser.
+  `sessionAlive` is now `pidsRunning("--user-data-dir=<profileDir>")`, one
+  `browserProfileArg()` definition shared with the reaper *and* with `Browser`'s
+  own launch argv (that last one was left as a by-eye agreement by the fork and
+  closed at integration — a launch that spelled the profile differently from the
+  scan is 089's symptom with a new cause); `chromePid` is demoted to a hint.
+  `vncProbe` keys `Absent` on the *record* rather than on `live()`, so `none`
+  means "no nested session at all" again and a dead endpoint on a readable
+  record is `dead`; `requireVnc` already ran first and can now actually throw
+  there, which makes `VNC_NOT_SERVING` win over `NO_PRESENTER` — asserted, since
+  the ordering had never once been exercised. Suite 154 → **157**. Teardown split
+  out to [090](tickets/090-teardown-kills-pids-that-are-already-dead.md); the
+  *event* that replaces the browser process is still unexplained, which the fix
+  deliberately does not need. Limit recorded: the scan is a substring match over
+  `/proc/<pid>/cmdline`, so a process that merely mentions the path reads as a
+  live session.
+
 - [The watchdog re-exec looks for a sibling file a single binary cannot have](tickets/082-watchdog-reexec-as-a-flag.md)
   — **closed: the mechanism is verified, in a compiled binary.** A real detached
   watchdog spawned with cmdline `["/tmp/eb/passenger-bin","/$bunfs/cli/Entry.res.mjs","--watchdog"]`
