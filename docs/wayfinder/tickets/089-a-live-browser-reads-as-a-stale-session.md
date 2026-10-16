@@ -7,6 +7,57 @@ assignee: lyh (via Claude)
 blocked_by: []
 ---
 
+## Rulings — recorded 2026-10-16, before the work started
+
+Both decisions below are settled. Implement them; do not re-open them, and do
+not invent a third one. Anything that still looks undecided when you get there
+is a question to stop on, not to answer.
+
+**1. Liveness is an observation of the profile, not a number in a file.**
+`NestedSessions.sessionAlive` (`:126`) stops being
+`isAlive(session.chromePid)` and becomes a `/proc` scan for a process whose
+command line holds `Config.profileDir()` — `pidsRunning` (`:367`) already does
+exactly this and is already in the file. `chromePid` stays, demoted to a hint:
+`requireVnc`'s coredump attribution and error detail still name it, and so does
+`stopAll`'s teardown.
+
+The rejected alternative was `isListening(cdpHost, cdpPort)`: constant-time, but
+it answers "something is listening on 9222", which is not the same question as
+"our browser is up", and it makes the predicate async where `live()` is sync at
+six call sites today (`Main.res:552`, `Present.res:68,93,229,287`,
+`NestedSessions.res:459`).
+
+Two things to check rather than assume: that the session script passes exactly
+`Config.profileDir()` in `--user-data-dir=` (the 089 repro shows that spelling,
+but the scanner matches a substring of the real argv), and that no other process
+the tool starts carries the same fragment — the viewer window runs on
+`Config.viewerProfile()`, which is a *different* directory, so this should be
+free. Say so in a test rather than in a comment.
+
+**2. Scope is the reading half only.** Where `stopAll` SIGTERMs
+`[vncPid, compositorPid]` (`:426`) while the live sway and wayvnc are different
+processes, that is filed as [090](090-teardown-kills-pids-that-are-already-dead.md)
+and **not touched here**. `forget`, `waitForExit` and the SIGKILL escalation stay
+as they are.
+
+## What the rulings make true, and must be tested
+
+- **`session` reads `live` in the reproduced state** — a record whose pids are
+  all dead while a process holds the profile.
+- **`vnc` reports `dead`, not `none`.** `Present.vncProbe` (`:92`) bases `Absent`
+  on there being no *readable record* (`NestedSessions.current()` is `None`),
+  and `Dead` on a readable record whose endpoint is not listening. `none` then
+  means what [086](086-live-session-with-no-vnc-behind-it.md)'s Answer says it
+  means — no nested session at all — instead of asserting that about a machine
+  that has one.
+- **`VNC_NOT_SERVING` wins over `NO_PRESENTER`.** In `window.present`
+  (`Present.res:228`) `requireVnc()` already runs before the
+  `live->Option.isNone` branch at `:229`, but it could only ever *throw* on
+  `Dead`, which the old predicate made unreachable for a record whose browser
+  pid had gone — so on this path it never ran and the caller got NO_PRESENTER
+  with a false cause. Nothing needs reordering; what is needed is a test that
+  asserts the code, because the ordering has never once been exercised.
+
 ## Question
 
 A session whose browser is alive and being used is classified `stale`, because
