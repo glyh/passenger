@@ -3,9 +3,34 @@ id: 085
 title: The CDP path has no test, and it is the one a runtime bump breaks
 labels: [wayfinder:task]
 status: open
-assignee:
+assignee: lyh (via Claude)
 blocked_by: []
 ---
+
+## Rulings — recorded 2026-10-16
+
+**1. Launch Chrome directly; do not go through `Browser.start`.** Read on this
+date: `Browser.start` also calls `NestedSessions.reapStale()`, `Lanes.reset()`
+and `backend.prepare()`, so it reseals the lane registry and stands up a whole
+sway + wayvnc session this check does not need and would then have to tear down.
+The check mirrors its argv (`Browser.res:120-126`) through `Proc.detach`
+instead, with `--headless=new` — a check that pops a window onto the human's
+desktop every run is a check they stop running, and the fault being guarded
+against is a `101 Switching Protocols` over the CDP pipe, which is not a
+rendering question.
+
+**2. The floor is bracketed, not reproduced, if the downloads fail.** The
+installed bun here is 1.4.3; the 1.3.14 from 2026-10-01 was a `/tmp` download
+and is gone, and 1.4.2 is the ticket's literal criterion rather than the
+installed one. The check may be shipped with the floor measured-not-reproduced,
+saying so plainly, rather than with a verification nobody performed — that is
+this repo's standing rule about claiming what was run. What must be recorded is
+which runtimes were actually run and what each exited with.
+
+**3. `screenshot` gets a local binding if `Pw` has none.** `Pw.res` is
+deliberately only the members the shell touches, and its own comment already
+says its looser members are "reached only by the live checks, which measure what
+these serialise to". Binding one here is the established shape, not a leak.
 
 ## Question
 
