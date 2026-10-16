@@ -272,8 +272,14 @@ let main = async () => {
   switch await runChecks() {
   | () => ()
   | exception e =>
-    await teardown()
-    throw(e)
+    // An exception escaping the checks used to end in exit 0: the teardown check
+    // below was skipped, so the exit code was never set, and `Promise.ignore` at
+    // the bottom swallowed the reason. That is the one outcome this file exists
+    // to make impossible -- an unrun check is not a passing check, which is
+    // `notReached`'s own rule -- and the paths that reach here (`mkdtempSync`,
+    // `Proc.detach`, `Poll.until`) are all "the check could not run".
+    failures := failures.contents + 1
+    Console.log(`run: FAIL ${describe(e)}`)
   }
   await teardown()
 
