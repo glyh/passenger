@@ -2,7 +2,7 @@
 id: 087
 title: The session takes whatever wayvnc is on PATH
 labels: [wayfinder:task]
-status: open
+status: closed
 assignee: lyh (via Claude)
 blocked_by: []
 ---
@@ -142,3 +142,76 @@ segfaults on any connection.
   `~/.local/share/passenger/pins/` so `nix-collect-garbage` cannot take it, and
   `session.env`'s `vnc_pid` repaired by hand to the restarted server so
   teardown still names it.
+
+## Answer
+
+**Closed: the wayvnc is resolved, checked and *named* — the generated script runs
+an absolute path, and a build carrying the bug refuses the start.**
+Implementation `28ee2ee`, merged `9c09cae`; suite **166/166** (157 from 089 plus
+this ticket's 9) run by the integrator on trunk.
+
+**What changed.** `Config.wayvncBin` (`ref(raw("PASSENGER_WAYVNC"))`), the shape
+`chromeBin` already has, with **no default naming a store path** — a default
+pointing into the flake is wrong the moment someone ships without nix, which is
+083's point. `Launch.wayvnc()` resolves it once, and `Launch.nested.plan` writes
+the result into `assets/session/session.sh`'s `'{vnc}'` placeholder: the bare
+word that stood there asked the PATH question a third time and answered it
+wrongly for two sessions running. A new `WAYVNC_UNUSABLE` (`WayvncUnusable` in
+`Errors.res`) carries the refusal.
+
+**The check is a deny-list read off `--version`, keyed on the `neatvnc` line** —
+`neatvncVersion` / `neatvncRefused`, pure and at the top of `Launch.res` the way
+`Geometry.res` keeps its parsers. It refuses **1.0.2 and 1.0.3**, the released
+line carrying `ws_handshake`'s pre-nettle-4 argument list (upstream neatvnc#177;
+the fix `8e0d2260` is in no release), and **fails open**: an absent, unparseable
+or foreign `--version` report is allowed through, because the override is opt-in
+and will be pointed at wrappers and other servers, and a check that refused those
+would turn the escape hatch into a way to brick the tool. The comment says the
+entry expires when a released neatvnc carries the fix.
+
+**The refusal is in `plan`, never in `available`** — answering false there
+refuses nothing, it hands the job to the next backend and the session comes up
+without a screen (or, hidden, as `CANNOT_HIDE` blaming "install sway + wayvnc").
+A **missing** wayvnc keeps today's answer (not available, fall back); a
+**present-but-known-bad** one selects the backend and refuses by name.
+
+**Verified against the real binaries on this machine**, which is the half the
+suite cannot do because it uses fakes by design (`/tmp` probe, not committed):
+
+    /usr/bin/wayvnc  (neatvnc 1.0.3)  -> REFUSED  "wayvnc at /usr/bin/wayvnc is built
+                                        against neatvnc 1.0.3, which segfaults during
+                                        the WebSocket upgrade on every connection; set
+                                        PASSENGER_WAYVNC to a wayvnc built against a
+                                        working neatvnc"
+    flake wayvnc     (neatvnc 1.0.1)  -> ACCEPTED, and session.sh carries
+                                        '/nix/store/199pyc…-wayvnc-0.10.1/bin/wayvnc'
+    override missing                  -> REFUSED, naming PASSENGER_WAYVNC
+
+The nine new cases pin: the two measured reports parse to `1.0.3` / `1.0.1`; the
+deny-list refuses exactly those releases and nothing else; the script runs the
+resolved path and *not* the bare word; the override reaches the script; a good
+build passes; `banana` and `""` pass (failing open); a known-bad build refuses
+with the version, the reason and the remedy; an override naming nothing refuses;
+and `available()` is about existence, never which build.
+
+**One judgment call, and it is required rather than invented.** A *set but
+unresolvable* `PASSENGER_WAYVNC` makes `available()` **true** so `plan` can
+refuse by name; the alternative was the start dying as `CANNOT_HIDE` blaming
+"install sway + wayvnc", silent about the override — ruling 1's own bug class in
+another spelling. It is pinned by the availability test.
+
+**Owed, and filed rather than left in a report:** the `--version` probe is
+**not bounded** — `Proc.run` passes `spawnSync` no timeout — so a wayvnc that
+hangs on `--version` hangs `plan`, and with it every `openLane` and `script`
+behind it. That is [092](092-no-timeout-on-a-subprocess-probe.md). Also unverified:
+no end-to-end handoff has been taken through a live wayvnc since this landed, and
+the "no wayvnc on PATH" text (reachable only via `PASSENGER_WM=nested`) has no
+test. Quoting follows the `{state}`/`{chrome}` single-quote convention, so a path
+containing `'` would break the script exactly as it already would elsewhere.
+
+**Consequence for the workaround on this machine.** The `~/.local/bin/wayvnc`
+symlink still works and is now simply one way of naming a good build. Without it,
+the Arch build is refused at start with the message above instead of producing a
+handoff that dies two sessions later. What has *not* changed: this takes effect at
+the next session start, so a session already running keeps the script it was
+started with.

@@ -86,6 +86,26 @@ get](tickets/020-how-thin-can-this-layer-get.md).
 
 <!-- one line per closed ticket -->
 
+- [The session takes whatever wayvnc is on PATH](tickets/087-the-session-takes-whatever-wayvnc-is-on-path.md)
+  — **closed: the wayvnc is resolved, checked and named in the generated script.**
+  `PASSENGER_WAYVNC` is opt-in (no default naming a store path — that would just
+  be a different environment-dependent answer, 083's point); unset keeps PATH and
+  the PATH one is then *checked*. The check is a deny-list read off `--version`,
+  keyed on the **neatvnc** line — the library the bug is actually in — refusing
+  **1.0.2 and 1.0.3** (the released line carrying `ws_handshake`'s pre-nettle-4
+  argument list; the fix is in no release) and **failing open** for anything it
+  cannot read, because the override will be pointed at wrappers. The refusal is
+  in `plan`, never in `available` — false there hands the job to the next backend
+  and the session comes up without a screen or as `CANNOT_HIDE` blaming the wrong
+  thing. `assets/session/session.sh`'s bare `wayvnc` became `'{vnc}'`, filled
+  with the resolved absolute path, so a reader of the script can see which build
+  the session got. Verified against the **real** binaries on this machine by the
+  integrator (the suite uses fakes by design): Arch's `/usr/bin/wayvnc` refused
+  by name, the flake's 0.10.1 accepted and written into the script. Suite
+  157 → **166**. Owed: the `--version` probe is unbounded — `Proc.run` passes
+  `spawnSync` no timeout, so a wayvnc that hangs on `--version` hangs `plan` and
+  every call behind it — filed as [092](tickets/092-no-timeout-on-a-subprocess-probe.md).
+
 - [The CDP path has no test, and it is the one a runtime bump breaks](tickets/085-cdp-path-has-no-test.md)
   — **closed: `live/LiveCdp.res` runs under whichever runtime is installed and
   exits non-zero when any check fails.** One line per primitive —
