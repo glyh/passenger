@@ -231,15 +231,52 @@ T.test("a pid that is not there is not alive", () =>
   T.ok(!NestedSessions.readProcState(4194304))
 )
 
-T.testAsync("a session whose chrome is gone is not live", async () => {
-  // The black screen, exactly: the compositor and wayvnc still up, Chrome dead.
-  // Liveness is keyed on Chrome because a compositor outliving it is the stale
-  // state the record exists to detect.
+T.testAsync("a record whose profile nobody holds is not live", async () => {
+  // The rule, stated because it changed with ticket 089: a session is live
+  // while some process holds the profile the browser was started on -- an
+  // observation of the machine, not a number read out of the record. The old
+  // rule was "keyed on Chrome" (`isAlive(session.chromePid)`) and this case
+  // stood a live `sh` up as the compositor and wayvnc to prove it; no pid in
+  // the record decides anything now, so the rule is shown from its other side:
+  // every pid gone and nobody holding the profile, so not live.
   clean()
-  let (dead, up) = (await zombie(), await running())
-  write(record(~chromePid=dead, ~compositorPid=up, ~vncPid=up, ()))
+  let dead = await zombie()
+  write(record(~chromePid=dead, ~compositorPid=dead, ~vncPid=dead, ()))
   T.ok(NestedSessions.current()->Option.isSome)
   T.equal(NestedSessions.live(), None)
+  clean()
+})
+
+T.testAsync("a record whose pids are all gone is live while something holds the profile", async () => {
+  // Ticket 089's measured state: every pid in the record dead, and a Chrome
+  // that replaced the recorded one holding `chrome-profile` and answering
+  // `script` calls the whole while. The old predicate read `chrome_pid` out of
+  // the record and said stale -- which is how a working browser came to be
+  // refused as NO_PRESENTER, "no live browser session".
+  clean()
+  let dead = await zombie()
+  let (holder, _) = await sh(
+    `echo ready
+while :; do sleep 1; done`,
+    ~name=NestedSessions.browserProfileArg(),
+  )
+  write(record(~chromePid=dead, ~compositorPid=dead, ~vncPid=dead, ()))
+  T.ok(NestedSessions.current()->Option.isSome)
+  T.ok(NestedSessions.live()->Option.isSome)
+
+  // And the viewer window can never be mistaken for the browser: it runs on
+  // `Config.viewerProfile()`, a different directory. Asserted here rather than
+  // commented (ticket 089's ruling) -- a scanner that matched both would keep
+  // a session "live" on the strength of a viewer.
+  let (viewer, _) = await sh(
+    `echo ready
+while :; do sleep 1; done`,
+    ~name=`--user-data-dir=${Config.viewerProfile()}`,
+  )
+  let found = NestedSessions.pidsRunning(NestedSessions.browserProfileArg())
+  T.ok(found->Array.includes(holder->childPid))
+  T.ok(!(found->Array.includes(viewer->childPid)))
+  reap()
   clean()
 })
 
