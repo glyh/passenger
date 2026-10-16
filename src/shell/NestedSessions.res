@@ -79,6 +79,38 @@ let readProcState = pid =>
 let alive = ref(readProcState)
 let isAlive = pid => alive.contents(pid)
 
+/// Every pid /proc will admit to.
+let pids = () =>
+  switch Fs.readdirSync("/proc") {
+  | entries => entries->Array.filterMap(e => Int.fromString(e))
+  | exception _ => []
+  }
+
+/// Pids whose command line contains `fragment`.
+///
+/// Reads /proc directly rather than shelling out to pgrep: the match is the
+/// security-relevant part of stopping the right processes, and doing it here
+/// makes it an ordinary function -- inspectable, and testable without spawning
+/// anything.
+///
+/// Matched on the raw bytes because /proc/pid/cmdline separates its arguments
+/// with NUL, and decoding it would either lose those boundaries or fail on a
+/// command line that is not valid UTF-8. `latin1` is the decoding that does
+/// neither: it is a byte-for-byte mapping, so a substring search over it is a
+/// substring search over the bytes.
+///
+/// Up here beside `readProcState` because ticket 089 made it half of how
+/// liveness is decided -- the scan half; the single-pid half is above -- and a
+/// definition has to come before the use.
+let pidsRunning = fragment =>
+  pids()->Array.filter(pid =>
+    switch Fs.readFileSync(`/proc/${pid->Int.toString}/cmdline`, "latin1") {
+    | cmdline => cmdline->String.includes(fragment)
+    // Exited between listing and reading.
+    | exception _ => false
+    }
+  )
+
 /// A core systemd-coredump kept for a crashed program, if this machine has one.
 ///
 /// `isAlive` answers "is the pid gone" and cannot answer "how did it go". For
@@ -115,15 +147,38 @@ let coredumpOf = (program, pid) =>
   | exception _ => None
   }
 
+/// The argv fragment that says a process is this tool's browser: the
+/// `--user-data-dir=` flag exactly as `Browser.start` passes it, on
+/// `Config.profileDir()`.
+///
+/// One definition because two scanners match on it -- `sessionAlive` below,
+/// asking whether anything still holds the profile, and `Reaper.takeDown`,
+/// collecting the browser to stop -- and a scanner that disagrees with the
+/// launch spelling about what the profile is called matches nothing at all.
+let browserProfileArg = () => `--user-data-dir=${Config.profileDir()}`
+
 /// Chrome is the session: the compositor exists only to hold it.
 ///
-/// Keyed on Chrome rather than on the compositor because a compositor outliving
-/// a dead Chrome is exactly the stale state this record has to detect -- that is
-/// the shape the black screen came in. Under cage that state arrived only by
+/// Keyed on the profile rather than on `session.chromePid`, because a pid in the
+/// record is bookkeeping about an intention and the question is about the
+/// machine. The measured state (ticket 089): all three recorded pids dead while
+/// a live Chrome holds `chrome-profile` and answers `script` calls the whole
+/// while -- and `isAlive(session.chromePid)` said stale, so `browserStatus` read
+/// `session: stale, vnc: none` and `showBrowser` refused with NO_PRESENTER, "no
+/// live browser session", on a machine whose browser was working. Whatever
+/// replaces the recorded pid (an hour of polling showed a healthy session does
+/// not decay into this; it is an event) leaves the profile where it was, so the
+/// profile -- visible in /proc no matter how many forks were on the way in -- is
+/// what gets observed. `chromePid` is kept as a hint: `Present.requireVnc`'s
+/// coredump attribution and error detail name it, and so does `stopAll`.
+///
+/// Chrome rather than the compositor because a compositor outliving a dead
+/// Chrome is exactly the stale state this record has to detect -- that is the
+/// shape the black screen came in. Under cage that state arrived only by
 /// accident, since cage exited with its child; sway does not, which is why the
 /// session script kills it deliberately and why this check matters more than it
 /// did.
-let sessionAlive = session => isAlive(session.chromePid)
+let sessionAlive = (_session: session) => pidsRunning(browserProfileArg())->Array.length > 0
 
 /// Pure: the `key=value` lines of a session record.
 let parseRecord = text => {
@@ -282,12 +337,6 @@ let listeningInode = (lines, port) => {
 
 let tcpTables = ["/proc/net/tcp", "/proc/net/tcp6"]
 
-let pids = () =>
-  switch Fs.readdirSync("/proc") {
-  | entries => entries->Array.filterMap(e => Int.fromString(e))
-  | exception _ => []
-  }
-
 /// The process holding one socket inode, by the fd symlinks that name it.
 ///
 /// O(processes x fds), which is affordable only because this runs once, on the
@@ -364,27 +413,6 @@ let listenerOn = port => {
   )
   found.contents
 }
-
-/// Pids whose command line contains `fragment`.
-///
-/// Reads /proc directly rather than shelling out to pgrep: the match is the
-/// security-relevant part of stopping the right processes, and doing it here
-/// makes it an ordinary function -- inspectable, and testable without spawning
-/// anything.
-///
-/// Matched on the raw bytes because /proc/pid/cmdline separates its arguments
-/// with NUL, and decoding it would either lose those boundaries or fail on a
-/// command line that is not valid UTF-8. `latin1` is the decoding that does
-/// neither: it is a byte-for-byte mapping, so a substring search over it is a
-/// substring search over the bytes.
-let pidsRunning = fragment =>
-  pids()->Array.filter(pid =>
-    switch Fs.readFileSync(`/proc/${pid->Int.toString}/cmdline`, "latin1") {
-    | cmdline => cmdline->String.includes(fragment)
-    // Exited between listing and reading.
-    | exception _ => false
-    }
-  )
 
 /// Per-port control socket.
 ///

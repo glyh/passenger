@@ -193,7 +193,7 @@ let takeDown = async () => {
   | None => ()
   }
   NestedSessions.clearViewerServer()
-  NestedSessions.pidsRunning(`--user-data-dir=${Config.profileDir()}`)->Array.forEach(
+  NestedSessions.pidsRunning(NestedSessions.browserProfileArg())->Array.forEach(
     NestedSessions.terminate,
   )
   await NestedSessions.teardown()

@@ -89,8 +89,15 @@ let pageUrl = () => {
 /// would make.
 type vnc = Serving(string, int) | Dead(NestedSessions.session) | Absent
 
+/// `Absent` is keyed on the record (`NestedSessions.current()`), not on
+/// `NestedSessions.live()` -- the difference ticket 089 cost. A readable record
+/// whose browser half `live()` judges gone used to fall out to `Absent`, so `vnc`
+/// read `none` -- which 086's Answer fixes as "no nested session at all" -- said
+/// about a machine that had a session record and a wayvnc `ss` showed bound.
+/// "Nothing here at all" is no record; a record whose endpoint answers nothing is
+/// `Dead`, however the browser half of the session is judged.
 let vncProbe = async () =>
-  switch NestedSessions.live() {
+  switch NestedSessions.current() {
   | None => Absent
   | Some(session) =>
     if await NestedSessions.isListening(session.vncHost, session.vncPort) {
