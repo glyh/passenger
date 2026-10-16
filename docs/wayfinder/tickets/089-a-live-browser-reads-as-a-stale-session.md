@@ -102,22 +102,36 @@ full hour on a healthy session -- 21:59:50 to 23:00 -- and the pid never died:
 decay**. A session left alone does not go stale, and whatever produces the
 broken state is an event.
 
-**The event that fits the numbers is a double start.** In the broken state the
-recorded pids and the live ones were all within a few of each other:
+**Reproduced, and this time measured.** The shape came back the same evening,
+after the browser idle-stopped and a `script` call started a fresh one:
 
-    recorded (all DEAD)     live (serving)
-    compositor 3666314      sway   3666313
-    chrome     3666626      chrome 3666594
+    session.env, written 2026-10-16 10:45:48     live
+    compositor_pid=3769427   (DEAD)              sway    3769428
+    vnc_pid=3769472          (DEAD)              wayvnc  3769460
+    chrome_pid=3769742       (DEAD)              chrome  3769694
 
-That is what two sessions starting in the same moment look like, one of them
-losing the bind on 5900. The codebase already knows the shape -- `Launch.res:178`
-("port would lose the bind, leaving the *stale* wayvnc serving an empty..."),
-`Browser.res:114`, and `NestedSessions.reapStale` all exist for it.
+    browserStatus -> daemon: up, session: stale, vnc: none, tabs: 3 open
+    showBrowser   -> NO_PRESENTER
+    ss -ltnp      -> wayvnc bound on 127.0.0.1:5900
 
-**That is a hypothesis, not a measurement** -- it was reached after the fact
-from pid arithmetic, and `session.log` cannot settle it because every start
-truncates that file. What would settle it is a probe that records how many
-sessions are up, not which one a file remembers.
+Three things this settles that the first sighting could not:
+
+- **`vnc: none` is wrong on its own terms.** 086 fixed `none` as "a
+  configuration with no nested session at all", and here there is a nested
+  session with a wayvnc **bound on 5900** -- `ss` says so while the field says
+  none. That does not depend on how `session` is judged, and it is the half of
+  this worth fixing first.
+- **The record is never repaired.** `session.log`'s first line names the same
+  dead compositor as `session.env` -- `=== session starting, display wayland-3,
+  compositor 3769427 ===` -- so the two agree with each other and both
+  disagree with the machine.
+- **The browser was started after the record was written:** `session.env` is
+  dated 10:45:48 and the live Chrome had been up 77 seconds when this was read.
+  Whatever writes that file did not do so for the browser that is serving.
+
+The earlier "two sessions racing for the port" reading is **withdrawn**. It was
+pid arithmetic, and this reproduction has the live processes serving fine with
+5900 held -- nothing lost a bind here.
 
 `compositor_pid` diverges the same way (in the broken session: recorded 3666314,
 live 3666313) -- a second instance of the same predicate, not a second cause.
