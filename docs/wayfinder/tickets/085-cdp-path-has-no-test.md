@@ -2,7 +2,7 @@
 id: 085
 title: The CDP path has no test, and it is the one a runtime bump breaks
 labels: [wayfinder:task]
-status: open
+status: closed
 assignee: lyh (via Claude)
 blocked_by: []
 ---
@@ -83,3 +83,72 @@ Start its own Chrome on a spare port under its own `--user-data-dir` and its own
 
 Not the extraction walker — that is [043](043-tidy-hides-walker-differences.md),
 and its subject is `skills/`, not the runtime. Not 083's packaging work.
+
+## Answer
+
+**Closed: `live/LiveCdp.res`, and the floor is enforced by a different fault
+than this ticket predicted.** Implementation `695b036`, merged `2343fdc`;
+`npm test` **157/157** and the check run by the integrator on trunk, not taken
+from the fork's report.
+
+**What it does.** Starts its own Chrome — its own spare CDP port, its own
+`mkdtemp` state dir, `--headless=new`, `Proc.detach`, mirroring `Browser.start`'s
+argv without `Browser.start` itself (which would reap stale sessions, reset the
+lane registry and stand up a sway + wayvnc session this check neither needs nor
+may disturb) — waits for the endpoint with `Targets.isUp` rather than a sleep,
+and then reports one line per primitive:
+
+    chrome (own, headless, spare port): ok (pid 3854783, answering on http://127.0.0.1:43023)
+    connectOverCDP: ok (page about:blank)
+    page setContent + locator read: ok (read passenger live cdp)
+    page evaluate: ok (42)
+    page goto + read: ok (cdp-goto)
+    page screenshot bytes: ok (3590 bytes)
+    script door (Script.execute): ok (cdp-goto)
+    node:sqlite round-trip: ok (id 1, name hello)
+    teardown (chrome stopped, port free, temp dir gone): ok
+
+`connectOverCDP` is the call the tool makes, not `launch()`. The script door goes
+through `Script.execute` — the real entry, taking a page and nothing else, so no
+lane or `Service` wiring is faked. The sqlite check asserts the row **count and
+the value**, because 083's trap is that `bun:sqlite` binds bare keys to nothing,
+writes NULLs and returns `[]` without throwing.
+
+**The runs, all four, performed on trunk after the merge:**
+
+    node v24.19.0                     exit 0   9/9 ok
+    bun 1.4.2 (downloaded)            exit 0   9/9 ok
+    bun 1.4.3 (installed)             exit 0   9/9 ok
+    bun 1.3.14 (downloaded)           exit 1
+
+**The floor is met, by a fault this ticket did not name.** Under 1.3.14 the file
+never reaches `connectOverCDP`: it dies at module load with
+`error: Could not resolve: "node:sqlite"` — which is 083's own table, where
+1.3.14 has no `node:sqlite`. The `ws`/`'upgrade'` fault is equally real and was
+reproduced with a scratch probe outside the repo, but the ringer in-tree catches
+*the runtime* rather than that one call. Nothing needs fixing — the acceptance is
+"passes above the floor, fails below it" and both hold — and it is recorded
+because a reader will otherwise assume the failure they see is the one this
+ticket was written about. Note also that 1.4.2 and 1.4.3 both pass, so the floor
+is bracketed (1.3.14 red, 1.4.2 and up green) rather than pinned to one version.
+
+**Safety, since the whole point was not to disturb a live session.** Port 9222 and
+the default state dir are redirected before anything starts, so the 9222 session
+on this machine was untouched. Chrome is killed as a **process group**: the first
+draft killed only the leader and Chrome's network service wrote profile files on
+its way out, resurrecting the temp dir `rmSync` had just removed — measured, and
+why `-pid` is what gets signalled. "Nothing survives" is itself a reported line
+(pid gone, `Targets.isUp()` false, temp dir absent) rather than a claim, and three
+consecutive runs left no `/tmp/passenger-livecdp-*` and no `--headless=new`
+process.
+
+**Found in review, one fixed and one left.** An exception escaping the checks
+skipped the teardown line *and* the exit-code line, so a run that could not
+execute its checks exited **0** — the exact outcome this file exists to make
+impossible, and against its own `notReached` rule ("an unrun check is a passing
+check" was already written there). Fixed at integration, `1e22092`. Left alone:
+when Chrome does not come up, the six page checks report FAIL through
+`notReached` but `connectOverCDP` gets no line at all — the per-primitive report
+has a gap in precisely the state where somebody is reading it. The run still
+exits 1 with six FAILs on screen, so it cannot be mistaken for a pass; a line for
+it is owed if this file ever grows a second attach.

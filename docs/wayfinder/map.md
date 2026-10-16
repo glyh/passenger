@@ -86,6 +86,27 @@ get](tickets/020-how-thin-can-this-layer-get.md).
 
 <!-- one line per closed ticket -->
 
+- [The CDP path has no test, and it is the one a runtime bump breaks](tickets/085-cdp-path-has-no-test.md)
+  — **closed: `live/LiveCdp.res` runs under whichever runtime is installed and
+  exits non-zero when any check fails.** One line per primitive —
+  `connectOverCDP` (the call the tool makes, not `launch()`), a page from the
+  *attached* browser (setContent + locator, evaluate, goto + title, screenshot
+  **byte count**, since binary frames catch transport faults small JSON replies
+  hide), the script door through `Script.execute`, and a `node:sqlite`
+  round-trip asserting count *and* value (083's bare-key/NULL trap). Verified on
+  trunk by the integrator: **node 24.19 exit 0, bun 1.4.2 exit 0, bun 1.4.3
+  exit 0, bun 1.3.14 exit 1** — the floor is bracketed, not pinned. **The 1.3.14
+  failure is not the fault this ticket was written about:** the file dies at
+  module load on `Could not resolve: "node:sqlite"`, so it never reaches
+  `connectOverCDP`; the `ws`/`'upgrade'` fault was reproduced only by a scratch
+  probe outside the repo. Harness safety: 9222 and the default state dir
+  redirected before anything starts, Chrome killed as a **process group** (the
+  first draft killed only the leader and the network service resurrected the
+  temp dir `rmSync` had just removed — measured), and "nothing survives" is
+  itself a reported line. Found in review and fixed at integration: an exception
+  escaping the checks skipped the exit-code line, so a run that could not
+  execute its checks exited **0** — the outcome the file exists to prevent.
+
 - [A live browser reads as a stale session, so showBrowser reports NO_PRESENTER with the wrong cause](tickets/089-a-live-browser-reads-as-a-stale-session.md)
   — **closed: liveness is an observation of the profile, and `vnc` says `dead`.**
   The recorded `chrome_pid` was bookkeeping about an intention — measured dead
