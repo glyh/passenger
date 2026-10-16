@@ -43,6 +43,14 @@ let stateDir = ref(
 
 let cdpPort = ref(int("PASSENGER_PORT", 9222, 1, 65535))
 let chromeBin = ref(raw("PASSENGER_CHROME")->Option.getOr("google-chrome-stable"))
+
+/// The wayvnc a session's screen is served by. Unset is the bare word off the
+/// spawning process's PATH -- which is what the generated script ran
+/// unqualified until ticket 087, so which build served the session was decided
+/// by whichever process happened to spawn the server, and decided wrongly for
+/// two sessions running. Set, it names one exactly; a name that does not
+/// resolve refuses rather than quietly falling back to PATH.
+let wayvncBin = ref(raw("PASSENGER_WAYVNC"))
 let handoffTimeoutS = ref(int("PASSENGER_HANDOFF_TIMEOUT", 300, 1, 2147483647))
 
 /// How long to wait for an attach before treating the browser as stuck.

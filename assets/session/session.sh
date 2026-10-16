@@ -14,7 +14,10 @@
 exec > '{state}/session.log' 2>&1
 echo "=== session starting, display $WAYLAND_DISPLAY, compositor $PPID ==="
 
-wayvnc --render-cursor --websocket -o {output} -S '{ctl}' '{host}' '{port}' &
+# The wayvnc is resolved at plan time and written in here as an absolute path:
+# the bare word this line used to run took whatever PATH spawned the server,
+# which served a build that segfaults on every connection (ticket 087).
+'{vnc}' --render-cursor --websocket -o {output} -S '{ctl}' '{host}' '{port}' &
 vnc_pid=$!
 
 {ime}
