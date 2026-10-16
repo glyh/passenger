@@ -29,7 +29,10 @@ T.test("read returns the bytes of the named asset", () => {
   // Marker per file rather than one shared "non-empty": a swapped or truncated
   // asset that still reads as *something* is exactly the silent breakage the
   // two routes make possible, and only content catches it.
-  T.ok(Assets.read("session/session.sh")->String.includes("wayvnc"))
+  // `{vnc}`, not the word "wayvnc": the invocation line names a placeholder
+  // since ticket 087 and the word survives only in a comment, which is not the
+  // line this asset exists to carry.
+  T.ok(Assets.read("session/session.sh")->String.includes("'{vnc}'"))
   T.ok(Assets.read("session/sway.conf")->String.includes("default_border none"))
   T.ok(Assets.read("session/ime.sh")->String.includes("fcitx5"))
   T.ok(Assets.read("web/viewer.html")->String.includes("passenger"))

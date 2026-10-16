@@ -28,6 +28,44 @@
 
 open Models
 
+// --- reading a wayvnc version report ---------------------------------------
+//
+// Pure, and kept at the top for the reason Geometry.res keeps its parsers
+// here: running the binary is shell, but what its `--version` report *means*
+// is a function of the text alone. Ticket 087.
+
+/// The neatvnc release a `wayvnc --version` report names, or None when it
+/// names none. `v1.0.3-783437a (makepkg)` reads as `1.0.3`: the leading `v` is
+/// tag style, and the `-783437a` half is a git describe of the build, not the
+/// release.
+let neatvncVersion = report =>
+  report
+  ->String.split("\n")
+  ->Array.find(line => line->String.trim->String.startsWith("neatvnc:"))
+  ->Option.flatMap(line => line->String.trim->String.split(" ")->Array.get(1))
+  ->Option.map(tag => {
+    let noTag = tag->String.startsWith("v") ? tag->String.sliceToEnd(~start=1) : tag
+    noTag->String.split("-")->Array.get(0)->Option.getOr(noTag)
+  })
+
+/// The neatvnc releases this tool refuses to run, and the only thing it
+/// refuses. A deny-list, so it fails open: a report that is absent, unparseable,
+/// or from a wrapper or another VNC server entirely is allowed through --
+/// PASSENGER_WAYVNC is opt-in and will be pointed at exactly such things, and a
+/// check that refused them would turn the escape hatch into a way to brick the
+/// tool.
+///
+/// This is a policy about someone else's bug, and it expires. neatvnc's
+/// `ws_handshake` hands nettle 4 the pre-nettle-4 argument list, so the digest
+/// size lands in the `crypto_hash_type` parameter and a NULL `update` pointer is
+/// called: every connection segfaults during the WebSocket upgrade, before one
+/// RFB byte (upstream neatvnc#177). The fix, 8e0d2260, is on master and in no
+/// release, so 1.0.2 and 1.0.3 are the releases known to carry the bug. Delete
+/// these entries when a released neatvnc carries the fix. Measured 2026-10-16:
+/// Arch's wayvnc 0.10.2 / neatvnc 1.0.3 segfaults on every connection, the
+/// flake's wayvnc 0.10.1 / neatvnc 1.0.1 serves them.
+let neatvncRefused = version => version == "1.0.2" || version == "1.0.3"
+
 let wmClass = "passenger"
 
 let sessionSh = () => Fs.join(Config.stateDir.contents, "session.sh")
@@ -127,6 +165,19 @@ let which = program =>
     found.contents
   }
 
+/// The wayvnc the session runs, resolved so that `available`, the check in
+/// `plan` and the generated script all answer the same question (ticket 087).
+///
+/// `PASSENGER_WAYVNC` set means exactly that program, with no fall back to the
+/// PATH one: an override that does not resolve is refused by `plan`, never
+/// quietly replaced. Silently ignoring the override is the bug this ticket is
+/// about, in its other spelling.
+let wayvnc = () =>
+  switch Config.wayvncBin.contents {
+  | Some(named) => which(named)
+  | None => which("wayvnc")
+  }
+
 // --- the backends -----------------------------------------------------------
 
 type backend = {
@@ -170,7 +221,14 @@ let nested = {
   available: () =>
     which("sway")->Option.isSome &&
     which("swaymsg")->Option.isSome &&
-    which("wayvnc")->Option.isSome,
+    // Only whether one exists -- never *which build* it is. A wayvnc that is
+    // present but known-bad must still select this backend, because answering
+    // false here refuses nothing: `select` falls through to the next backend
+    // and the session comes up without its screen (or, hidden, as CANNOT_HIDE
+    // blaming the wrong thing). The refusal is `plan`'s (ticket 087). A named
+    // override that resolves to nothing counts as "one to run" here for the
+    // same reason -- `plan` is what says PASSENGER_WAYVNC did not resolve.
+    (wayvnc()->Option.isSome || Config.wayvncBin.contents->Option.isSome),
   prepare: () => (),
   plan: async argv => {
     Fs.mkdirp(Config.stateDir.contents)
@@ -206,6 +264,35 @@ let nested = {
     let quoted = full->Array.map(a => `'${a}'`)->Array.join(" ")
     let ime = imeSection(Config.imeCommand.contents, ~available=which("dbus-send")->Option.isSome)
 
+    // Which wayvnc runs is decided here and written into the script below: the
+    // bare word that used to stand there asked the PATH question a third time
+    // and answered it wrongly for two sessions running (ticket 087).
+    let vnc = switch wayvnc() {
+    | Some(path) => path
+    | None =>
+      switch Config.wayvncBin.contents {
+      | Some(named) =>
+        Errors.fail(
+          WayvncUnusable,
+          `PASSENGER_WAYVNC names ${named}, which is missing or not executable; point it at a wayvnc, or unset it to take the one on PATH`,
+        )
+      | None =>
+        Errors.fail(WayvncUnusable, "no wayvnc on PATH; install one, or set PASSENGER_WAYVNC to one")
+      }
+    }
+    // The build is asked about itself before it is written down. Which neatvnc
+    // releases are refused, and when that policy expires, lives at
+    // `neatvncRefused`; measured, this is the difference between a handoff and
+    // a segfault. Fails open when the report says nothing this policy reads.
+    switch Proc.run(vnc, ["--version"])->neatvncVersion {
+    | Some(version) if neatvncRefused(version) =>
+      Errors.fail(
+        WayvncUnusable,
+        `wayvnc at ${vnc} is built against neatvnc ${version}, which segfaults during the WebSocket upgrade on every connection; set PASSENGER_WAYVNC to a wayvnc built against a working neatvnc`,
+      )
+    | _ => ()
+    }
+
     Fs.writeFileSync(
       sessionSh(),
       sessionScript()
@@ -216,7 +303,8 @@ let nested = {
       ->String.replaceAll("{port}", port->Int.toString)
       ->String.replaceAll("{record}", NestedSessions.sessionFile())
       ->String.replaceAll("{output}", output)
-      ->String.replaceAll("{chrome}", quoted),
+      ->String.replaceAll("{chrome}", quoted)
+      ->String.replaceAll("{vnc}", vnc),
     )
     Fs.chmodSync(sessionSh(), 0o755)
     // sway starts the session script from the config rather than taking it as an

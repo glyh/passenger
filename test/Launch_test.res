@@ -17,7 +17,37 @@
 @module("node:fs") external mkdtempSync: string => string = "mkdtempSync"
 @module("node:os") external tmpdir: unit => string = "tmpdir"
 
+@val @scope("process") external procEnv: Dict.t<string> = "env"
+
 Config.stateDir := mkdtempSync(tmpdir() ++ "/passenger-launch-")
+
+// The two `wayvnc --version` reports measured on this machine, verbatim (ticket
+// 087): the Arch build that segfaults on every connection, and the flake's that
+// serves them. Nothing below may depend on which wayvnc this machine happens to
+// have -- that is the whole subject of the ticket.
+let archWayvnc =
+  "wayvnc: v0.10.2-bb83745 (makepkg)\nneatvnc: v1.0.3-783437a (makepkg)\naml: v1.0.0-0-g685035c (makepkg)\n"
+let flakeWayvnc = "wayvnc: 0.10.1\nneatvnc: 1.0.1\n"
+
+// A directory of executables of this suite's own, each printing the report it
+// was named with. Real processes rather than fixture text in a seam: `plan`
+// runs the real `--version` probe, so the fake is what the probe runs. printf
+// and not `cat` because some cases below pin PATH to the fake directory alone,
+// where there is no `cat` to find -- printf is a shell builtin. The fixture
+// reports carry no single quotes.
+let fakeBin = reports => {
+  let dir = mkdtempSync(tmpdir() ++ "/passenger-fake-")
+  reports->Array.forEach(((name, report)) => {
+    let path = Fs.join(dir, name)
+    Fs.writeFileSync(path, `#!/bin/sh\nprintf '%s' '${report}'\n`)
+    Fs.chmodSync(path, 0o755)
+  })
+  dir
+}
+
+// The suite's default wayvnc: a known-good build of its own making, so every
+// planned() below is independent of the machine and of PATH.
+Config.wayvncBin := Some(Fs.join(fakeBin([("wayvnc", flakeWayvnc)]), "wayvnc"))
 
 let planned = async () => {
   let plan = await Launch.nested.plan(["chrome", "about:blank"])
@@ -209,4 +239,165 @@ T.testAsync("a control socket path long only in bytes is refused", async () => {
     T.ok(message->String.includes("107"))
     T.ok(message->String.includes(Int.toString(Node.byteLength(deep) + 18)))
   }
+})
+
+// --- which wayvnc runs (ticket 087) ---------------------------------------
+
+T.test("the version parser reads the two reports measured on this machine", () => {
+  T.equal(Launch.neatvncVersion(archWayvnc), Some("1.0.3"))
+  T.equal(Launch.neatvncVersion(flakeWayvnc), Some("1.0.1"))
+})
+
+T.test("the deny-list refuses exactly the neatvnc releases carrying the bug", () => {
+  T.equal(Launch.neatvncVersion(archWayvnc)->Option.map(Launch.neatvncRefused), Some(true))
+  T.equal(Launch.neatvncVersion(flakeWayvnc)->Option.map(Launch.neatvncRefused), Some(false))
+  // The upstream fix 8e0d2260 is in no release, and 1.0.2 and 1.0.3 are the
+  // releases known to carry the crash. Everything else is not this policy's
+  // business.
+  T.ok(Launch.neatvncRefused("1.0.2"))
+  T.ok(!Launch.neatvncRefused("1.0.4"))
+  // Fails open: a report that names no neatvnc release is not a refusal.
+  T.equal(Launch.neatvncVersion(""), None)
+  T.equal(Launch.neatvncVersion("banana"), None)
+})
+
+let restorePath = savedPath => procEnv->Dict.set("PATH", savedPath->Option.getOr(""))
+
+T.testAsync("the script runs the resolved wayvnc, not the bare word", async () => {
+  // The regression this ticket is about: the script ran bare `wayvnc`, so which
+  // build served the session was decided by the PATH of whatever spawned the
+  // server, and decided wrongly for two sessions running. With no override the
+  // resolved PATH answer is what must reach the script -- as the absolute path
+  // a reader of the generated script can see and question.
+  let saved = Config.wayvncBin.contents
+  let savedPath = procEnv->Dict.get("PATH")
+  let dir = fakeBin([("wayvnc", flakeWayvnc)])
+  Config.wayvncBin := None
+  procEnv->Dict.set("PATH", dir)
+  let (_, _, script) = await planned()
+  Config.wayvncBin := saved
+  restorePath(savedPath)
+  T.ok(script->String.includes(`'${Fs.join(dir, "wayvnc")}' --render-cursor`))
+  T.ok(!(script->String.includes("wayvnc --render-cursor")))
+})
+
+T.testAsync("PASSENGER_WAYVNC names the wayvnc the script runs", async () => {
+  // The override is opt-in and names one build exactly (the shape
+  // PASSENGER_CHROME has). Writing it into the script is the only thing that
+  // makes it do anything: without the substitution the script would run the
+  // PATH's wayvnc whatever the override said.
+  let saved = Config.wayvncBin.contents
+  let named = Fs.join(fakeBin([("named-vnc", flakeWayvnc)]), "named-vnc")
+  Config.wayvncBin := Some(named)
+  let (_, _, script) = await planned()
+  Config.wayvncBin := saved
+  T.ok(script->String.includes(`'${named}' --render-cursor`))
+})
+
+T.testAsync("a good version passes", async () => {
+  // The flake's measured build: wayvnc 0.10.1 over neatvnc 1.0.1, which serves
+  // connections rather than segfaulting on them.
+  let saved = Config.wayvncBin.contents
+  let good = Fs.join(fakeBin([("wayvnc", flakeWayvnc)]), "wayvnc")
+  Config.wayvncBin := Some(good)
+  let outcome = switch await planned() {
+  | _ => None
+  | exception Errors.Passenger({message}) => Some(message)
+  }
+  Config.wayvncBin := saved
+  switch outcome {
+  | None => T.ok(true) // the plan accepted the build that serves connections
+  | Some(message) =>
+    T.ok(false) // and refused a working build anyway
+    ignore(message)
+  }
+})
+
+T.testAsync("a --version report nothing reads passes", async () => {
+  // Ruling 3, failing open: the deny-list refuses what it recognises and
+  // nothing else, because the opt-in override will be pointed at wrappers and
+  // at other VNC servers that print nothing at all. Refusing those would turn
+  // the escape hatch into a way to brick the tool.
+  let saved = Config.wayvncBin.contents
+  let nonsense = Fs.join(fakeBin([("wayvnc", "banana\n")]), "wayvnc")
+  Config.wayvncBin := Some(nonsense)
+  let s1 = switch await planned() {
+  | (_, _, script) => Some(script)
+  | exception _ => None
+  }
+  let silent = Fs.join(fakeBin([("wayvnc", "")]), "wayvnc")
+  Config.wayvncBin := Some(silent)
+  let s2 = switch await planned() {
+  | (_, _, script) => Some(script)
+  | exception _ => None
+  }
+  Config.wayvncBin := saved
+  T.equal(s1->Option.map(s => s->String.includes(`'${nonsense}' --render-cursor`)), Some(true))
+  T.equal(s2->Option.map(s => s->String.includes(`'${silent}' --render-cursor`)), Some(true))
+})
+
+T.testAsync("a known-bad neatvnc refuses the plan", async () => {
+  // The Arch build, measured: wayvnc 0.10.2 over neatvnc 1.0.3 segfaults
+  // during the WebSocket upgrade on every connection, before one RFB byte.
+  let saved = Config.wayvncBin.contents
+  let bad = Fs.join(fakeBin([("wayvnc", archWayvnc)]), "wayvnc")
+  Config.wayvncBin := Some(bad)
+  let outcome = switch await planned() {
+  | _ => None
+  | exception Errors.Passenger({code, message}) => Some((code, message))
+  }
+  Config.wayvncBin := saved
+  switch outcome {
+  | None => T.ok(false) // the plan accepted a build that segfaults on connect
+  | Some((code, message)) =>
+    T.equal(code, WayvncUnusable)
+    // The version, the reason and the remedy -- the three facts whose absence
+    // cost two sessions to work out what was wrong (ticket 087).
+    T.ok(message->String.includes("neatvnc 1.0.3"))
+    T.ok(message->String.includes("PASSENGER_WAYVNC"))
+  }
+})
+
+T.testAsync("an override naming nothing refuses the plan", async () => {
+  // Ruling 1: an override that does not resolve refuses. It must not quietly
+  // fall back to the PATH one -- silently ignoring the override is the same
+  // class of bug as silently taking the wrong build.
+  let saved = Config.wayvncBin.contents
+  let empty = fakeBin([])
+  Config.wayvncBin := Some(Fs.join(empty, "wayvnc"))
+  let outcome = switch await planned() {
+  | _ => None
+  | exception Errors.Passenger({code, message}) => Some((code, message))
+  }
+  Config.wayvncBin := saved
+  switch outcome {
+  | None => T.ok(false) // the plan ran a wayvnc the override did not name
+  | Some((code, message)) =>
+    T.equal(code, WayvncUnusable)
+    T.ok(message->String.includes("PASSENGER_WAYVNC"))
+  }
+})
+
+T.test("availability is about existence, never about which build", () => {
+  // Ruling 4: a known-bad wayvnc must not make `nested.available()` false --
+  // that refuses nothing, it hands the job to the next backend and the session
+  // comes up without its screen (a hidden start, as CANNOT_HIDE blaming the
+  // wrong thing). The refusal is `plan`'s, pinned above.
+  let saved = Config.wayvncBin.contents
+  let savedPath = procEnv->Dict.get("PATH")
+  Config.wayvncBin := None
+  procEnv->Dict.set("PATH", fakeBin([("sway", ""), ("swaymsg", ""), ("wayvnc", archWayvnc)]))
+  let badPresent = Launch.nested.available()
+  // A missing wayvnc keeps today's answer: not available, fall back.
+  procEnv->Dict.set("PATH", fakeBin([("sway", ""), ("swaymsg", "")]))
+  let missing = Launch.nested.available()
+  // A named override that resolves to nothing is left for `plan` to refuse by
+  // name; answering false here would bury that under CANNOT_HIDE's wrong cause.
+  Config.wayvncBin := Some(Fs.join(fakeBin([]), "wayvnc"))
+  let namedMissing = Launch.nested.available()
+  Config.wayvncBin := saved
+  restorePath(savedPath)
+  T.ok(badPresent) // the known-bad build still selects the backend
+  T.ok(!missing) // and a missing one still does not
+  T.ok(namedMissing) // a bad override reaches `plan`, which names it
 })
