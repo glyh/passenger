@@ -36,15 +36,14 @@ type session = {
 let sessionFile = () => Fs.join(Config.stateDir.contents, "session.env")
 let viewerFile = () => Fs.join(Config.stateDir.contents, "viewer.pid")
 
-/// The generated sway config, rewritten on every start.
+/// The generated sway config: a path, not the template `Launch.swayTemplate`
+/// reads out of `assets/`.
 ///
-/// Here rather than in `Launch`, which writes it, because [090](tickets/090-teardown-kills-pids-that-are-already-dead.md)
-/// made it half of how teardown *finds* the compositor: the launch puts this
-/// path on sway's command line and `processesOf` below matches on it. Two
-/// spellings of it would mean a teardown that scans for a file the launch never
-/// named, which finds nothing and reads exactly like "already gone" -- the same
-/// hazard `browserProfileArg` is a single definition for. `Launch` imports this
-/// module, so the alternative was a copy.
+/// Here rather than beside that template because teardown scans `/proc` for this
+/// path to find the compositor (ticket 090), and two spellings of it would mean
+/// a scan for a file the launch never named -- which finds nothing and reads
+/// exactly like "already gone". `Launch` imports this module, so the alternative
+/// was a copy.
 let sessionConf = () => Fs.join(Config.stateDir.contents, "sway.conf")
 
 let portScan = 64
@@ -113,14 +112,31 @@ let pids = () =>
 /// Up here beside `readProcState` because ticket 089 made it half of how
 /// liveness is decided -- the scan half; the single-pid half is above -- and a
 /// definition has to come before the use.
-let pidsRunning = fragment =>
-  pids()->Array.filter(pid =>
-    switch Fs.readFileSync(`/proc/${pid->Int.toString}/cmdline`, "latin1") {
-    | cmdline => cmdline->String.includes(fragment)
-    // Exited between listing and reading.
-    | exception _ => false
-    }
-  )
+/// Pids whose command line contains any of `fragments`, in one pass.
+///
+/// An empty fragment is dropped rather than searched for: `String.includes("")`
+/// is true of every process on the machine, so one malformed field in a session
+/// record (`ctl_socket=`, hand-edited or half-written) would have made teardown
+/// SIGTERM and then SIGKILL everything this user owns. Measured: 534 of 536 pids
+/// match the empty string.
+///
+/// The fragments are moved into `latin1` before the search -- see
+/// `Node.latin1Bytes`, which is also why a state directory with a non-ASCII name
+/// used to be invisible here.
+let pidsRunningAny = fragments => {
+  let wanted = fragments->Array.filterMap(f => f == "" ? None : Some(Node.latin1Bytes(f)))
+  wanted->Array.length == 0
+    ? []
+    : pids()->Array.filter(pid =>
+        switch Fs.readFileSync(`/proc/${pid->Int.toString}/cmdline`, "latin1") {
+        | cmdline => wanted->Array.some(fragment => cmdline->String.includes(fragment))
+        // Exited between listing and reading.
+        | exception _ => false
+        }
+      )
+}
+
+let pidsRunning = fragment => pidsRunningAny([fragment])
 
 /// A core systemd-coredump kept for a crashed program, if this machine has one.
 ///
@@ -180,9 +196,12 @@ let browserProfileArg = () => `--user-data-dir=${Config.profileDir()}`
 /// replaces the recorded pid (an hour of polling showed a healthy session does
 /// not decay into this; it is an event) leaves the profile where it was, so the
 /// profile -- visible in /proc no matter how many forks were on the way in -- is
-/// what gets observed. `chromePid` is kept as a hint: `Present.requireVnc`'s
-/// coredump attribution and error detail name it. `stopAll` does not any more --
-/// 090 replaced what teardown signals with the same kind of scan.
+/// what gets observed. Nothing believes the record's pids any more -- this check
+/// observes the profile and `stopAll` observes `/proc` -- so `chromePid` and
+/// `compositorPid` are kept only because the record is the session's own account
+/// of what it started, and `compositorPidOf` keeps a pre-063 `cage` record
+/// readable. `vncPid` does have a reader: `Present.requireVnc` names it in its
+/// coredump attribution and its error detail.
 ///
 /// Chrome rather than the compositor because a compositor outliving a dead
 /// Chrome is exactly the stale state this record has to detect -- that is the
@@ -215,10 +234,15 @@ let parseRecord = text => {
 /// The compositor's pid, under either name.
 ///
 /// `cage_pid` was the key until ticket 063 swapped the compositor for sway. A
-/// record on disk outlives the upgrade that renamed it, and the session it names
-/// is a real cage still holding the port and the profile -- so the old key is
-/// still read, purely so that session can be torn down rather than orphaned.
-/// Nothing writes it any more.
+/// record on disk outlives the upgrade that renamed it, so the old key is still
+/// read and the session it names still parses. Nothing writes it any more.
+///
+/// 090 made teardown observational, and `cage -- <script>` has no config path to
+/// scan for, so a cage session's compositor is the one process teardown can no
+/// longer stop -- it finds the wayvnc by its control socket and leaves the cage.
+/// Not restored on purpose: doing it means signalling a recorded pid that the
+/// kernel may have recycled, which is what 090 removed, to collect a session
+/// that would have to have been running across this many upgrades.
 let compositorPidOf = fields =>
   switch fields->Dict.get("compositor_pid") {
   | Some(pid) => Some(pid)
@@ -440,6 +464,19 @@ let forget = session => {
   Fs.delete(sessionFile())
 }
 
+/// Drop the per-port state, unless a different session has already written its
+/// own record over it.
+///
+/// The wait for a wedged process is up to four seconds, and a session that
+/// started inside that window has written a record of its own. Deleting it
+/// unconditionally would leave a live browser nothing can name -- this ticket's
+/// own failure, arrived at from the other side.
+let forgetIfStillOurs = (session: session) =>
+  switch current() {
+  | Some(record) if record.vncPort != session.vncPort || record.ctlSocket != session.ctlSocket => ()
+  | _ => forget(session)
+  }
+
 /// Poll until every pid is gone, and report those that are not.
 let waitForExit = async (pids, polls) => {
   let _ = await Poll.until(~times=polls, ~everyMs=pollIntervalMs, async () =>
@@ -469,10 +506,7 @@ let waitForExit = async (pids, polls) => {
 /// `/proc` only: a machine without it finds nothing and kills nothing, which is
 /// the same limitation `sessionAlive` and `Reaper.takeDown` already carry -- all
 /// three are the same scan.
-let processesOf = (session: session) =>
-  [sessionConf(), session.ctlSocket]
-  ->Array.flatMap(pidsRunning)
-  ->Array.reduce([], (kept, pid) => kept->Array.includes(pid) ? kept : kept->Array.concat([pid]))
+let processesOf = (session: session) => pidsRunningAny([sessionConf(), session.ctlSocket])
 
 /// Stop a session's processes. Returns a note if any of them survived.
 ///
@@ -487,23 +521,27 @@ let processesOf = (session: session) =>
 /// SIGTERM is now escalated, and the record is kept in the one case where even
 /// that fails, because an unowned listener is the worse half of the bug.
 ///
-/// What gets signalled is the machine, not the record (`processesOf` above), so
-/// the record is deleted only once nothing those keys find is left. Both halves
-/// are 090: by the record, a teardown of a session in 089's state killed two dead
-/// pids, called itself done, and leaked the two processes that mattered.
+/// What gets signalled is the machine, not the record (`processesOf` above).
+///
+/// A limit worth knowing: the compositor's key is one config path per state
+/// directory, so a session that starts inside this wait would be found by the
+/// next scan and is not distinguished from the one being torn down. One session
+/// per state directory is the invariant `session.env` itself rests on, and
+/// `reapStale` runs before every start to keep it -- but two concurrent starts
+/// are exactly 089's repro, so it is stated rather than assumed.
 let stopAll = async session => {
   let pids = processesOf(session)
   pids->Array.forEach(pid => Posix.kill(pid, Posix.sigterm))
 
   let survivors = await waitForExit(pids, exitPolls)
   if survivors->Array.length == 0 {
-    forget(session)
+    forgetIfStillOurs(session)
     None
   } else {
     survivors->Array.forEach(pid => Posix.kill(pid, Posix.sigkill))
     let stubborn = await waitForExit(survivors, killPolls)
     if stubborn->Array.length == 0 {
-      forget(session)
+      forgetIfStillOurs(session)
       None
     } else {
       // Deliberately keeps the record, and with it the control socket the

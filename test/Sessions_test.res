@@ -154,7 +154,7 @@ while :; do sleep 1; done`)
   child->childPid
 }
 
-let record = (~chromePid=?, ~compositorPid=?, ~vncPid=?, ()): NestedSessions.session => {
+let record = (~chromePid=?, ~compositorPid=?, ~vncPid=?, ~ctlSocket=?, ()): NestedSessions.session => {
   let self = 1
   {
     compositorPid: compositorPid->Option.getOr(self),
@@ -162,7 +162,7 @@ let record = (~chromePid=?, ~compositorPid=?, ~vncPid=?, ()): NestedSessions.ses
     vncPid: vncPid->Option.getOr(self),
     vncHost: Config.vncHost.contents,
     vncPort: Config.vncPort.contents,
-    ctlSocket: NestedSessions.ctlSocket(Config.vncPort.contents),
+    ctlSocket: ctlSocket->Option.getOr(NestedSessions.ctlSocket(Config.vncPort.contents)),
     waylandDisplay: "wayland-test",
   }
 }
@@ -374,6 +374,30 @@ while :; do sleep 1; done`,
   clean()
 })
 
+T.testAsync("a record a newer session wrote is not deleted", async () => {
+  // Teardown waits up to four seconds for a wedged process, and a session that
+  // started inside that window has already written a record of its own. Deleting
+  // it would leave a live browser nothing can name.
+  clean()
+  let (child, _) = await sh(
+    `echo ready
+while :; do sleep 1; done`,
+    ~name=NestedSessions.ctlSocket(Config.vncPort.contents),
+  )
+  let mine = record(~ctlSocket=NestedSessions.ctlSocket(Config.vncPort.contents), ())
+  let theirs = record(~ctlSocket=NestedSessions.ctlSocket(Config.vncPort.contents + 1), ())
+  // The newer session's record is on disk before the teardown of the older one
+  // finishes; `theirs` names a port whose wayvnc is not running.
+  write(theirs)
+  T.equal(await NestedSessions.stopAll(mine), None)
+  T.ok(!NestedSessions.readProcState(child->childPid))
+  T.equal(
+    NestedSessions.current()->Option.map(s => s.ctlSocket),
+    Some(NestedSessions.ctlSocket(Config.vncPort.contents + 1)),
+  )
+  clean()
+})
+
 T.testAsync("teardown kills what the session is running, not what its record names", async () => {
   // 090: a record whose pids were all dead while the machine had all the
   // processes. Teardown signalled the dead pids, found nothing it had named still
@@ -439,5 +463,28 @@ while :; do sleep 1; done`,
   )
   T.ok(NestedSessions.pidsRunning(tag)->Array.includes(child->childPid))
   T.equal(NestedSessions.pidsRunning("absent-" ++ tag), [])
+  reap()
+})
+
+T.test("an empty fragment matches nothing, not everything", () => {
+  // The machine-killer: `String.includes("")` is true of every process, so a
+  // record with `ctl_socket=` and no value made teardown SIGTERM and then
+  // SIGKILL every process the user owns. Measured at the time: 534 of 536 pids.
+  T.equal(NestedSessions.pidsRunning(""), [])
+  T.equal(NestedSessions.processesOf(record(~ctlSocket="", ())), [])
+})
+
+T.testAsync("a fragment with non-ASCII characters still matches", async () => {
+  // `/proc/<pid>/cmdline` is decoded as `latin1` (a byte-for-byte mapping), so a
+  // fragment left as UTF-16 matched only pure-ASCII names. A state directory
+  // under `/tmp/文档` was invisible to the scan, which read as a dead session and
+  // as nothing to kill.
+  let tag = "passenger-test-文档-" ++ Math.floor(Date.now())->Float.toString
+  let (child, _) = await sh(
+    `echo ready
+while :; do sleep 1; done`,
+    ~name=tag,
+  )
+  T.ok(NestedSessions.pidsRunning(tag)->Array.includes(child->childPid))
   reap()
 })

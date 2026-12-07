@@ -25,3 +25,19 @@ let wrap = source => "(async()=>{" ++ source ++ "\n})()"
 // `Buffer.byteLength` at its default encoding, UTF-8: a string's length in
 // bytes, which is what a syscall counts -- `String.length` is code units.
 @val @scope("Buffer") external byteLength: string => int = "byteLength"
+
+type buffer
+@val @scope("Buffer") external fromString: (string, string) => buffer = "from"
+@send external bufferToString: (buffer, string) => string = "toString"
+
+/// A string's UTF-8 bytes, re-read as `latin1`.
+///
+/// `/proc/<pid>/cmdline` is decoded as `latin1` because that is a byte-for-byte
+/// mapping: NUL separators survive and a command line that is not valid UTF-8
+/// does not fail. The cost is that a fragment written as ordinary ReScript has
+/// to be moved into the same alphabet before it can be searched for -- left as
+/// UTF-16 it matched only pure-ASCII paths (`文档` decodes to three code units
+/// there, never the one `String.includes` looked for). Measured: a state
+/// directory under `/tmp/文档` was found in no process at all, which read as a
+/// dead session in `sessionAlive` and as nothing to kill in teardown.
+let latin1Bytes = text => fromString(text, "utf8")->bufferToString("latin1")

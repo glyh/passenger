@@ -91,3 +91,36 @@ the record. It fails on the old code, which signalled the zombie and reported
 success. The three existing teardown cases now plant their child under
 `session.ctlSocket` so that the process the test means is the process the scan
 finds.
+
+### What the audit found, and what changed
+
+An adversarial review of the first patch found two measured defects in the scan
+it added, and one of them was worse than the bug being fixed:
+
+- **An empty key matched every process on the machine.** `pidsRunning` searched
+  the command line for the fragment, and `String.includes("")` is true of
+  everything -- so a record with `ctl_socket=` and no value turned teardown into
+  SIGTERM and then SIGKILL against every process the user owns. Measured at the
+  time: 534 of 536 pids. `pidsRunningAny` now drops empty fragments, and a case
+  in `test/Sessions_test.res` pins it.
+- **A non-ASCII state directory was invisible to the scan.** `/proc/pid/cmdline`
+  is read as `latin1` (a byte-for-byte mapping) while the fragment was a UTF-16
+  string, so `文档` could never match. This bug predates the ticket -- it is
+  `sessionAlive` and `Reaper.takeDown` too -- but teardown depending on the scan
+  made it fatal: nothing found, nothing killed, record deleted. Fixed in
+  `Node.latin1Bytes`, with a case that plants a child under a non-ASCII `$0`.
+- **`forget` could delete a record a newer session had just written.** The wait
+  for a wedged process is up to four seconds, and the first patch deleted the
+  record without looking at it again. `forgetIfStillOurs` now leaves a record
+  that no longer describes the session being torn down, and a case holds it.
+- **Two more were tidied**: `processesOf` scanned /proc twice and then
+  O(n^2)-deduplicated itself, and `Launch.sessionConfig` (a template) sat one
+  letter from `NestedSessions.sessionConf` (a path) -- now `Launch.swayTemplate`.
+
+Two limits are stated at the code rather than fixed, because each fix costs more
+than it buys: the compositor's key is one config path per state directory, so a
+session starting *inside* the teardown wait cannot be told apart from the one
+being torn down (the invariant is one session per state directory, which
+`reapStale` keeps before every start); and a pre-063 `cage` session's compositor
+is no longer stopped, since `cage -- <script>` carries no config path to scan
+for and restoring it means signalling a recorded pid that may have been recycled.

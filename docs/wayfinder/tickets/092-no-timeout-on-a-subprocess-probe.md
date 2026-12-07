@@ -74,7 +74,24 @@ inherited from the missing-tool case.
 **`plan` keeps its probe.** 087 rejected moving the check to 086's runtime
 report for being honest-but-late, and a bounded probe is the smaller change.
 
-Measured: `test/Proc_test.res`, three cases against real children, including
+**It is SIGKILL, and the timeout is read as `error`, not `signal`.** The first
+draft of this fix passed a `timeout` alone and decided "we killed it" from a
+non-null `signal`. An audit found it wrong twice, measured: `spawnSync` defaults
+its `killSignal` to SIGTERM and then *waits for the child to act on it*, so
+`sh -c 'trap "exit 0" TERM; echo partial; sleep 1'` under a 200 ms budget
+returned after **1025 ms** with `status: 0, signal: null` and `"partial\n"` as
+its stdout -- no bound at all against a wrapper that traps TERM, and a partial
+answer handed over as if it were whole. With `killSignal: "SIGKILL"` the same
+child is gone at 204 ms, and `error` (ETIMEDOUT) is what both `run` and `status`
+now read, because `status` is `0` on that path.
+
+Measured: `test/Proc_test.res`, four cases against real children, including
 `sh -c 'echo hi; exec sleep 30'` returning `""` in 201 ms rather than in thirty
-seconds. The failing behaviour was the whole `openLane` path hanging, so the
-test asserts on wall clock as well as on the empty answer.
+seconds and the trapping wrapper above returning `""` under 1000 ms. The failing
+behaviour was the whole `openLane` path hanging, so the tests assert on wall
+clock as well as on the answer.
+
+Limits, stated rather than discovered: a grandchild of the killed child survives
+(the throttle is on this side of the fork -- measured), and because `spawnSync`
+blocks this process's whole event loop, `Geometry`'s two or three chained probes
+are 20-30 s of a server that hears nobody if the Wayland sockets hang.

@@ -37,9 +37,13 @@ let scriptPath = "<script>"
 ///       throw new Error('nope');
 ///     `})
 ///
-/// The wrapper adds nothing before the source, so V8 numbers the throw 3 while
-/// a trimmed count called it 2 -- every reported line was one low per leading
-/// blank line, which is the one thing a caller reads to fix their script.
+/// The wrapper adds nothing before the source, so V8 numbers the throw 3 and
+/// `where` looked line 3 up in a source whose leading blank line had been
+/// trimmed away -- and then, because the trimmed source was only two lines long,
+/// dropped the frame as "past the end" and reported no detail at all. The number
+/// was right and the text under it was the wrong line, which is the one thing a
+/// caller reads to fix their script.
+///
 /// Trailing blank lines are still dropped: the wrapper's own closing line sits
 /// one past the source, and a source ending in a newline would otherwise put an
 /// empty line inside the range.

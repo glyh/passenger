@@ -127,7 +127,11 @@ let imeSection = (command, ~available) =>
 /// here composites and nothing else, and every key the human presses belongs to
 /// the browser. Adding a `bindsym` would quietly take one back, which is why a
 /// test asserts there are none.
-let sessionConfig = () => Assets.read("session/sway.conf")
+///
+/// Named `swayTemplate` and not `sessionConfig`, which sat one letter from
+/// `NestedSessions.sessionConf` -- that one is a path, this one is the contents
+/// written to it.
+let swayTemplate = () => Assets.read("session/sway.conf")
 
 // --- finding programs -------------------------------------------------------
 
@@ -311,7 +315,7 @@ let nested = {
     // WAYLAND_DISPLAY back out.
     Fs.writeFileSync(
       NestedSessions.sessionConf(),
-      sessionConfig()
+      swayTemplate()
       ->String.replaceAll("{output}", output)
       ->String.replaceAll("{mode}", mode)
       ->String.replaceAll("{script}", sessionSh()),

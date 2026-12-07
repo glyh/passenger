@@ -105,14 +105,17 @@ lines are kept, which is the whole fix: `Node.wrap` adds nothing before the
 source, so V8's line `n` is the caller's line `n` and only the trimmed count
 disagreed.
 
-The same repair covers the `SyntaxError` path, which reads its number out of the
-parse message and looked it up with `lineOf`: an indented script's syntax error
-was reported on the wrong line with the wrong text under it.
+The same repair covers the `SyntaxError` path: `compile` reads its number off the
+first line of V8's stack (`<script>:N`, not the message) and then looked the text
+up with `lineOf`, so an indented script's syntax error was reported on the right
+line with the wrong text under it.
 
-Measured: three cases in `test/Script_test.res`. The one that would have caught
-this reports `line 3: throw new Error('nope');` for a template-literal source;
-before the fix `where` filtered that frame out entirely (3 > the trimmed count of
-2) and the caller got an empty detail.
+Measured: two cases added to `test/Script_test.res` -- one over `lineOf` and one
+over a template-literal source through `execute`. The second is the one that
+would have caught this: it reports `line 3: throw new Error('nope');`, where
+before the fix `where` matched nothing at all (the trimmed source was two lines
+long, so line 3 was filtered as "past the end") and the caller got an empty
+detail.
 
 Not this: the blank-line frame a caller can still see when V8 points at an empty
 line of their own source. That is the line V8 reported, and suppressing it would

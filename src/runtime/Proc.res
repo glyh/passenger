@@ -25,6 +25,7 @@ external spawnSyncRaw: (string, array<string>, {..}) => result = "spawnSync"
 @get external stdoutOf: result => Nullable.t<string> = "stdout"
 @get external statusOf: result => Nullable.t<int> = "status"
 @get external signalOf: result => Nullable.t<string> = "signal"
+@get external errorOf: result => Nullable.t<{..}> = "error"
 @get external pidOf: child => Nullable.t<int> = "pid"
 @send external unref: child => unit = "unref"
 @send external killChild: (child, string) => unit = "kill"
@@ -49,7 +50,18 @@ let withEnv = extra => {
 /// failure this project names as the worst kind (085 exists because of it).
 ///
 /// Every caller returns in well under a second when it returns at all, so the
-/// budget is for the pathological case and not a limit on real work.
+/// budget is for the pathological case and not a limit on real work. It is a
+/// wall the caller cannot see past, though: `spawnSync` blocks this process's
+/// whole event loop, so `Geometry.fit`'s two or three chained probes are 20-30s
+/// of a deaf server if the Wayland sockets hang rather than answering.
+///
+/// `killSignal` is SIGKILL, which is not the default and has to be: with
+/// SIGTERM, `spawnSync` waits for the child to act on it, so a wrapper that
+/// traps TERM and exits cleanly held the caller for the full duration and
+/// reported `status: 0` -- measured 1025 ms against a 200 ms budget, and the
+/// partial stdout came back as if it were an answer. SIGKILL cannot be caught,
+/// so the deadline is real. A grandchild survives it: the throttle is on this
+/// side of the fork, and `Launch`'s probe has no children.
 let probeMs = 10_000
 
 /// Run a tool and return its stdout, or "" if it could not run at all.
@@ -68,6 +80,7 @@ let run = (~env as extra=?, ~timeoutMs=probeMs, command, args) =>
     {
       "encoding": "utf8",
       "timeout": timeoutMs,
+      "killSignal": "SIGKILL",
       "env": switch extra {
       | Some(e) => withEnv(e)
       | None => env
@@ -75,16 +88,18 @@ let run = (~env as extra=?, ~timeoutMs=probeMs, command, args) =>
     },
   ) {
   | result =>
-    switch result->signalOf->Nullable.toOption {
-    | Some(_) => ""
-    | None => result->stdoutOf->Nullable.toOption->Option.getOr("")
+    switch (result->signalOf->Nullable.toOption, result->errorOf->Nullable.toOption) {
+    | (Some(_), _) | (_, Some(_)) => ""
+    | _ => result->stdoutOf->Nullable.toOption->Option.getOr("")
     }
   | exception _ => ""
   }
 
 /// Run a tool for its exit status alone. `None` if it could not run, which
-/// includes the killed-on-timeout case: `status` is null there, so it already
-/// answers `None` and no caller has to know why.
+/// includes the killed-on-timeout case -- but not because `status` is null
+/// there, which it is not: `spawnSync` reports `status: 0` for a child that
+/// caught the signal and exited cleanly. The timeout is `error` (ETIMEDOUT), so
+/// that is what is read.
 let status = (~env as extra=?, ~timeoutMs=probeMs, command, args) =>
   switch spawnSyncRaw(
     command,
@@ -92,13 +107,18 @@ let status = (~env as extra=?, ~timeoutMs=probeMs, command, args) =>
     {
       "encoding": "utf8",
       "timeout": timeoutMs,
+      "killSignal": "SIGKILL",
       "env": switch extra {
       | Some(e) => withEnv(e)
       | None => env
       },
     },
   ) {
-  | result => result->statusOf->Nullable.toOption
+  | result =>
+    switch result->errorOf->Nullable.toOption {
+    | Some(_) => None
+    | None => result->statusOf->Nullable.toOption
+    }
   | exception _ => None
   }
 
