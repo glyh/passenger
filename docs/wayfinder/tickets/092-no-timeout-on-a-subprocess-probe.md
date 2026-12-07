@@ -2,7 +2,7 @@
 id: 092
 title: Proc.run and Proc.status can hang forever, and a session start now depends on one
 labels: [wayfinder:task]
-status: open
+status: closed
 assignee: lyh (via Claude)
 blocked_by: []
 ---
@@ -53,3 +53,28 @@ tool that starts and does not stop.
 
 By the fork implementing 087, which was told not to invent a timeout mechanism
 and reported the gap instead. Recorded here rather than left in a report.
+
+## Answer
+
+**One default in `Proc`, overridable per call.** `Proc.probeMs` is 10 s, passed
+as `timeout` by both `run` and `status`; `~timeoutMs` exists because the test
+needs a 200 ms budget and a caller with a slower tool may too. No call site sets
+it today, and none of the four wants a different one: every caller returns in
+well under a second when it returns at all, so the budget only ever fires on the
+pathological case.
+
+**A timed-out probe answers nothing.** `run` returns `""` for a child it killed,
+not the partial stdout it managed first -- half a version report is worse than
+none, because `neatvncVersion` would parse it. `status` answers `None`, `status`
+being null on a killed child. Both therefore fail open, which is what 087
+already did when the probe could not run at all: the session goes ahead with a
+`wayvnc` it could not identify, and that is stated at the binding rather than
+inherited from the missing-tool case.
+
+**`plan` keeps its probe.** 087 rejected moving the check to 086's runtime
+report for being honest-but-late, and a bounded probe is the smaller change.
+
+Measured: `test/Proc_test.res`, three cases against real children, including
+`sh -c 'echo hi; exec sleep 30'` returning `""` in 201 ms rather than in thirty
+seconds. The failing behaviour was the whole `openLane` path hanging, so the
+test asserts on wall clock as well as on the empty answer.

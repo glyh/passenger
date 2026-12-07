@@ -24,6 +24,7 @@ external spawnSyncRaw: (string, array<string>, {..}) => result = "spawnSync"
 
 @get external stdoutOf: result => Nullable.t<string> = "stdout"
 @get external statusOf: result => Nullable.t<int> = "status"
+@get external signalOf: result => Nullable.t<string> = "signal"
 @get external pidOf: child => Nullable.t<int> = "pid"
 @send external unref: child => unit = "unref"
 @send external killChild: (child, string) => unit = "kill"
@@ -38,34 +39,59 @@ let withEnv = extra => {
   merged
 }
 
+/// How long a probe gets before it is killed.
+///
+/// Until ticket 092 nothing was passed at all, on the reading below -- that a
+/// tool which will not start is the failure to design against. A tool that
+/// *starts and does not stop* is the other one, and `spawnSync` waits on it
+/// forever. `Launch` asks `wayvnc --version` on every nested start, so a wedged
+/// probe is a session that never starts and a caller that never hears back, the
+/// failure this project names as the worst kind (085 exists because of it).
+///
+/// Every caller returns in well under a second when it returns at all, so the
+/// budget is for the pathological case and not a limit on real work.
+let probeMs = 10_000
+
 /// Run a tool and return its stdout, or "" if it could not run at all.
 ///
 /// Failures are swallowed because every caller is improving the picture, never
 /// keeping the session alive -- a missing tool should cost sharpness, not the
-/// browser.
-let run = (~env as extra=?, command, args) =>
+/// browser. A killed child answers nothing rather than its partial output,
+/// because half a version string is worse than none: `neatvncVersion` would
+/// parse it. Failing open is deliberate there -- 087's check then allows a
+/// `wayvnc` it could not identify, which is the same thing it did while the
+/// probe could not run at all.
+let run = (~env as extra=?, ~timeoutMs=probeMs, command, args) =>
   switch spawnSyncRaw(
     command,
     args,
     {
       "encoding": "utf8",
+      "timeout": timeoutMs,
       "env": switch extra {
       | Some(e) => withEnv(e)
       | None => env
       },
     },
   ) {
-  | result => result->stdoutOf->Nullable.toOption->Option.getOr("")
+  | result =>
+    switch result->signalOf->Nullable.toOption {
+    | Some(_) => ""
+    | None => result->stdoutOf->Nullable.toOption->Option.getOr("")
+    }
   | exception _ => ""
   }
 
-/// Run a tool for its exit status alone. `None` if it could not run.
-let status = (~env as extra=?, command, args) =>
+/// Run a tool for its exit status alone. `None` if it could not run, which
+/// includes the killed-on-timeout case: `status` is null there, so it already
+/// answers `None` and no caller has to know why.
+let status = (~env as extra=?, ~timeoutMs=probeMs, command, args) =>
   switch spawnSyncRaw(
     command,
     args,
     {
       "encoding": "utf8",
+      "timeout": timeoutMs,
       "env": switch extra {
       | Some(e) => withEnv(e)
       | None => env
