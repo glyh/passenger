@@ -53,14 +53,14 @@ let planned = async () => {
   let plan = await Launch.nested.plan(["chrome", "about:blank"])
   (
     plan,
-    Fs.readText(Launch.sessionConf())->Option.getOr(""),
+    Fs.readText(NestedSessions.sessionConf())->Option.getOr(""),
     Fs.readText(Launch.sessionSh())->Option.getOr(""),
   )
 }
 
 T.testAsync("sway is started on the generated config", async () => {
   let (plan, config, _) = await planned()
-  T.equal(plan.argv, ["sway", "-c", Launch.sessionConf()])
+  T.equal(plan.argv, ["sway", "-c", NestedSessions.sessionConf()])
   // The script cannot be passed as an argument the way `cage -- script` took it,
   // so the config has to be the thing that starts it.
   T.ok(config->String.includes(`exec ${Launch.sessionSh()}`))

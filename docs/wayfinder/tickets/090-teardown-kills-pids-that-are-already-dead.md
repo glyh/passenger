@@ -2,7 +2,7 @@
 id: 090
 title: stopAll kills the pids in the record, and the session's live ones are different ones
 labels: [wayfinder:task]
-status: open
+status: closed
 assignee: lyh (via Claude)
 blocked_by: []
 ---
@@ -52,3 +52,42 @@ because it rewrites `stopAll`/`waitForExit`/`forget`, which is the path
 Not 089's predicate, which landed and is what makes this reachable at all. Not
 "stop Chrome more often" — [076](076-idle-browser-reaper.md) answered that, and 084's
 constraint says so.
+
+## Answer
+
+**Kill by observation.** `NestedSessions.processesOf` scans `/proc` for the two
+things only this session can be running, both of which the launch puts on a
+command line: the generated sway config (`sway -c <stateDir>/sway.conf`) and the
+per-port control socket (wayvnc's `-S`). The record's `compositorPid` and
+`vncPid` are no longer signalled at all, which also retires a smaller hazard --
+a recorded pid the kernel has since recycled is somebody else's process by the
+time teardown runs.
+
+**Chrome is deliberately not a key.** It is the compositor's child and the
+session script waits on it, so the compositor going takes the browser with it,
+whereas `--user-data-dir` is one profile machine-wide and would match a session
+that replaced this one.
+
+**`forget` deletes the record only when the scan finds nothing left**, which is
+the second half of the bug: the old code unlinked the record as a consequence of
+nothing *it had named* being alive, so the processes that mattered became
+unowned at exactly the moment they needed a name. The SIGKILL escalation and the
+keep-the-record rule are unchanged -- they were right, they were just aimed at
+dead pids.
+
+`Launch.sessionConf` moved to `NestedSessions` so the launch and the scan cannot
+disagree about the file name; that module already owns `sessionFile`,
+`viewerFile` and `ctlSocket`, and `Launch` imports it, so the alternative was a
+second spelling.
+
+Limit, stated rather than discovered: on a machine without `/proc` the scan
+finds nothing and kills nothing. That is the same limitation `sessionAlive` and
+`Reaper.takeDown` already have, because all three are this scan.
+
+Measured: a new case in `test/Sessions_test.res` plants two real children whose
+`$0` carries the two keys -- a compositor and a vnc the record does not name --
+with a zombie's pid in the record, and asserts teardown kills both and deletes
+the record. It fails on the old code, which signalled the zombie and reported
+success. The three existing teardown cases now plant their child under
+`session.ctlSocket` so that the process the test means is the process the scan
+finds.

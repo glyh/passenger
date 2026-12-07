@@ -324,10 +324,11 @@ T.testAsync("teardown waits for the process to actually go", async () => {
   // immediately afterwards quietly claimed a different one and the port climbed
   // on every restart.
   clean()
-  let (slow, _) = await sh(slowScript)
+  let session = record()
+  let (slow, _) = await sh(slowScript, ~name=session.ctlSocket)
   let pid = slow->childPid
   let began = Date.now()
-  let _ = await NestedSessions.stopAll(record(~compositorPid=pid, ~vncPid=pid, ()))
+  let _ = await NestedSessions.stopAll(session)
   let elapsed = Date.now() -. began
   T.ok(!NestedSessions.readProcState(pid))
   T.ok(elapsed >= 900.0)
@@ -339,10 +340,11 @@ T.testAsync("teardown kills what will not terminate", async () => {
   // is the port drift above all over again, and worse -- with the record gone the
   // surviving pid is unowned, so `reapStale` cannot clean up after it either.
   clean()
-  let (child, _) = await sh(stubbornScript)
+  let session = record()
+  let (child, _) = await sh(stubbornScript, ~name=session.ctlSocket)
   let pid = child->childPid
-  write(record(~compositorPid=pid, ~vncPid=pid, ()))
-  T.equal(await NestedSessions.stopAll(record(~compositorPid=pid, ~vncPid=pid, ())), None)
+  write(session)
+  T.equal(await NestedSessions.stopAll(session), None)
   T.ok(!NestedSessions.readProcState(pid))
   T.equal(NestedSessions.current(), None)
   clean()
@@ -357,12 +359,49 @@ T.testAsync("a pid that survives even sigkill keeps its record", async () => {
   // unowned, and a record `reapStale` can still read is the only thing that keeps
   // the port attributable to a session someone can name.
   clean()
-  let pid = await running()
+  let session = record()
+  let (child, _) = await sh(
+    `echo ready
+while :; do sleep 1; done`,
+    ~name=session.ctlSocket,
+  )
+  let pid = child->childPid
   NestedSessions.alive := (_ => true)
-  write(record(~compositorPid=pid, ~vncPid=pid, ()))
-  let note = await NestedSessions.stopAll(record(~compositorPid=pid, ~vncPid=pid, ()))
+  write(session)
+  let note = await NestedSessions.stopAll(session)
   T.ok(note->Option.getOr("")->String.includes(pid->Int.toString))
   T.ok(NestedSessions.current()->Option.isSome)
+  clean()
+})
+
+T.testAsync("teardown kills what the session is running, not what its record names", async () => {
+  // 090: a record whose pids were all dead while the machine had all the
+  // processes. Teardown signalled the dead pids, found nothing it had named still
+  // alive, and deleted the record -- leaking a compositor and a VNC server that
+  // held the port, with the only note of who they were gone with it.
+  //
+  // Both stand-ins ride in on `$0`, which is how a test puts a chosen string into
+  // a real command line: `sh` is the compositor by the config path and the vnc by
+  // the control socket, exactly the two keys `processesOf` scans for. Neither is
+  // named by the record, whose pids are a zombie's.
+  clean()
+  let dead = await zombie()
+  let session = record(~compositorPid=dead, ~vncPid=dead, ())
+  let (vnc, _) = await sh(
+    `echo ready
+while :; do sleep 1; done`,
+    ~name=session.ctlSocket,
+  )
+  let (compositor, _) = await sh(
+    `echo ready
+while :; do sleep 1; done`,
+    ~name=NestedSessions.sessionConf(),
+  )
+  write(session)
+  T.equal(await NestedSessions.stopAll(session), None)
+  T.ok(!NestedSessions.readProcState(vnc->childPid))
+  T.ok(!NestedSessions.readProcState(compositor->childPid))
+  T.equal(NestedSessions.current(), None)
   clean()
 })
 

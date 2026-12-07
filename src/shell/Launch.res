@@ -70,9 +70,6 @@ let wmClass = "passenger"
 
 let sessionSh = () => Fs.join(Config.stateDir.contents, "session.sh")
 
-/// The generated sway config, rewritten on every start.
-let sessionConf = () => Fs.join(Config.stateDir.contents, "sway.conf")
-
 /// The output everything agrees on: sway creates it, wayvnc serves it, and
 /// `Geometry` scales it.
 ///
@@ -313,7 +310,7 @@ let nested = {
     // started from inside, which is exactly where it needs to be to read
     // WAYLAND_DISPLAY back out.
     Fs.writeFileSync(
-      sessionConf(),
+      NestedSessions.sessionConf(),
       sessionConfig()
       ->String.replaceAll("{output}", output)
       ->String.replaceAll("{mode}", mode)
@@ -323,7 +320,7 @@ let nested = {
     // Headless wlroots still renders through the GPU render node, so WebGL keeps
     // reporting the real adapter.
     {
-      argv: ["sway", "-c", sessionConf()],
+      argv: ["sway", "-c", NestedSessions.sessionConf()],
       env: Dict.fromArray([("WLR_BACKENDS", "headless"), ("WLR_LIBINPUT_NO_DEVICES", "1")]),
     }
   },

@@ -36,6 +36,17 @@ type session = {
 let sessionFile = () => Fs.join(Config.stateDir.contents, "session.env")
 let viewerFile = () => Fs.join(Config.stateDir.contents, "viewer.pid")
 
+/// The generated sway config, rewritten on every start.
+///
+/// Here rather than in `Launch`, which writes it, because [090](tickets/090-teardown-kills-pids-that-are-already-dead.md)
+/// made it half of how teardown *finds* the compositor: the launch puts this
+/// path on sway's command line and `processesOf` below matches on it. Two
+/// spellings of it would mean a teardown that scans for a file the launch never
+/// named, which finds nothing and reads exactly like "already gone" -- the same
+/// hazard `browserProfileArg` is a single definition for. `Launch` imports this
+/// module, so the alternative was a copy.
+let sessionConf = () => Fs.join(Config.stateDir.contents, "sway.conf")
+
 let portScan = 64
 let exitPolls = 20
 let killPolls = 20
@@ -170,7 +181,8 @@ let browserProfileArg = () => `--user-data-dir=${Config.profileDir()}`
 /// not decay into this; it is an event) leaves the profile where it was, so the
 /// profile -- visible in /proc no matter how many forks were on the way in -- is
 /// what gets observed. `chromePid` is kept as a hint: `Present.requireVnc`'s
-/// coredump attribution and error detail name it, and so does `stopAll`.
+/// coredump attribution and error detail name it. `stopAll` does not any more --
+/// 090 replaced what teardown signals with the same kind of scan.
 ///
 /// Chrome rather than the compositor because a compositor outliving a dead
 /// Chrome is exactly the stale state this record has to detect -- that is the
@@ -436,6 +448,32 @@ let waitForExit = async (pids, polls) => {
   pids->Array.filter(isAlive)
 }
 
+/// The pids this session's own processes are actually running under, found in
+/// `/proc` rather than read out of the record.
+///
+/// 089 measured the state this exists for: a record whose three pids were all
+/// dead while the machine had all three processes -- `compositor_pid=3769427`
+/// against a live `sway` at 3769428, `vnc_pid=3769472` against 3769460. A
+/// teardown built on the record signalled pids that were already gone, found
+/// nothing it had named still alive, and deleted the record on its way out. The
+/// compositor and the VNC server kept the port and the profile, and the only note
+/// of who they were went with the record.
+///
+/// Keyed on what only this session can be running, both of which the launch puts
+/// on a process's command line: the generated sway config, and the per-port
+/// control socket wayvnc takes as `-S`. Chrome is deliberately absent -- it is
+/// the compositor's child and the session script waits on it, so the compositor
+/// going takes the browser with it, while its key (one profile, machine-wide)
+/// would also match a session that replaced this one.
+///
+/// `/proc` only: a machine without it finds nothing and kills nothing, which is
+/// the same limitation `sessionAlive` and `Reaper.takeDown` already carry -- all
+/// three are the same scan.
+let processesOf = (session: session) =>
+  [sessionConf(), session.ctlSocket]
+  ->Array.flatMap(pidsRunning)
+  ->Array.reduce([], (kept, pid) => kept->Array.includes(pid) ? kept : kept->Array.concat([pid]))
+
 /// Stop a session's processes. Returns a note if any of them survived.
 ///
 /// Waited on rather than fired and forgotten: SIGTERM is asynchronous, so a
@@ -448,12 +486,13 @@ let waitForExit = async (pids, polls) => {
 /// surviving pid deleted, so `reapStale` could not clean up after it either.
 /// SIGTERM is now escalated, and the record is kept in the one case where even
 /// that fails, because an unowned listener is the worse half of the bug.
+///
+/// What gets signalled is the machine, not the record (`processesOf` above), so
+/// the record is deleted only once nothing those keys find is left. Both halves
+/// are 090: by the record, a teardown of a session in 089's state killed two dead
+/// pids, called itself done, and leaked the two processes that mattered.
 let stopAll = async session => {
-  // Deduplicated so a record that names one process twice cannot report it twice
-  // in the note.
-  let pids = [session.vncPid, session.compositorPid]->Array.reduce([], (kept, pid) =>
-    kept->Array.includes(pid) ? kept : kept->Array.concat([pid])
-  )
+  let pids = processesOf(session)
   pids->Array.forEach(pid => Posix.kill(pid, Posix.sigterm))
 
   let survivors = await waitForExit(pids, exitPolls)
