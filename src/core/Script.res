@@ -27,8 +27,24 @@
 let scriptPath = "<script>"
 
 /// One line of the caller's source, trimmed, or "" if out of range.
+///
+/// The line *number* is counted against the source as sent, never against a
+/// trimmed copy of it. It was `String.trim` on both ends until ticket 093, and a
+/// caller writing a template literal indents it:
+///
+///     await script({lane, source: `
+///       const rows = await Page.$$('.athing');
+///       throw new Error('nope');
+///     `})
+///
+/// The wrapper adds nothing before the source, so V8 numbers the throw 3 while
+/// a trimmed count called it 2 -- every reported line was one low per leading
+/// blank line, which is the one thing a caller reads to fix their script.
+/// Trailing blank lines are still dropped: the wrapper's own closing line sits
+/// one past the source, and a source ending in a newline would otherwise put an
+/// empty line inside the range.
 let lineOf = (source, number) => {
-  let body = source->String.trim->String.split("\n")
+  let body = source->String.trimEnd->String.split("\n")
   number >= 1 && number <= body->Array.length
     ? body->Array.getUnsafe(number - 1)->String.trim
     : ""
@@ -119,7 +135,7 @@ let compile = source =>
 /// caller did not write. A line number past the end of the source is that
 /// wrapper and nothing else, since the wrapper adds exactly one line.
 let where = (stack, source) => {
-  let last = source->String.trim->String.split("\n")->Array.length
+  let last = source->String.trimEnd->String.split("\n")->Array.length
   let frames = []
   stack
   ->String.split("\n")

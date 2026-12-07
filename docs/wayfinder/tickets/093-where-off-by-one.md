@@ -2,7 +2,7 @@
 id: 093
 title: A script's line numbers shift by the blank lines the caller indented with
 labels: [wayfinder:task]
-status: open
+status: closed
 assignee: lyh (via Claude)
 blocked_by: []
 ---
@@ -93,3 +93,27 @@ correctly waiting for an `h1` example.com does not have. Nothing was wrong with
 the door; the `where` line under the error was pointing at the wrong line, which
 is what made the first reading of the failure wrong. Recorded rather than fixed
 in passing because the fix is `where`'s contract, not one caller's mistake.
+
+## Answer
+
+`lineOf` and `where` now count against the source as sent: `String.trim` became
+`String.trimEnd` in both. Trailing blank lines are still dropped, because the
+wrapper's own closing line sits one past the source and a source ending in a
+newline would otherwise put an empty line inside the range -- the one-line
+offset the comment over `where` says must stay out of the frames. Leading blank
+lines are kept, which is the whole fix: `Node.wrap` adds nothing before the
+source, so V8's line `n` is the caller's line `n` and only the trimmed count
+disagreed.
+
+The same repair covers the `SyntaxError` path, which reads its number out of the
+parse message and looked it up with `lineOf`: an indented script's syntax error
+was reported on the wrong line with the wrong text under it.
+
+Measured: three cases in `test/Script_test.res`. The one that would have caught
+this reports `line 3: throw new Error('nope');` for a template-literal source;
+before the fix `where` filtered that frame out entirely (3 > the trimmed count of
+2) and the caller got an empty detail.
+
+Not this: the blank-line frame a caller can still see when V8 points at an empty
+line of their own source. That is the line V8 reported, and suppressing it would
+be the same kind of guess that produced this ticket.

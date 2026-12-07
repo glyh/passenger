@@ -229,6 +229,25 @@ T.test("the reported line is the caller's own text", () => {
   T.equal(Script.lineOf("var a = 1;", 9), "")
 })
 
+T.test("an indented source keeps its own line numbers", () => {
+  // 093: the count ran against a trimmed source while V8 numbers the source as
+  // compiled, and the wrapper adds no line before it -- so a leading newline made
+  // every reported line one low. A caller writing a template literal always has
+  // one.
+  T.equal(Script.lineOf("\n    var a = 1;\n    var b = 2;\n    ", 2), "var a = 1;")
+  T.equal(Script.lineOf("\n    var a = 1;\n    var b = 2;\n    ", 3), "var b = 2;")
+})
+
+T.testAsync("a throw in an indented script reports the line it is on", async () => {
+  let source = "\n    var a = 1;\n    throw new Error('nope');\n    "
+  switch await Script.execute(source, Nullable.null) {
+  | _ => T.ok(false)
+  | exception Errors.Passenger({code, detail}) =>
+    T.equal(code, ScriptRaised)
+    T.equal(detail, Some("line 3: throw new Error('nope');"))
+  }
+})
+
 // Annotated concretely: a `%raw` cannot carry a type variable, and the only
 // caller hands it a unit-returning thunk anyway.
 let captureStdout: (unit => promise<unit>) => promise<string> = %raw(`async (body) => {
