@@ -1161,3 +1161,15 @@ get](tickets/020-how-thin-can-this-layer-get.md).
   timeout is `operationTimeoutSeconds`, optional and unbounded. The premise is
   load-bearing, so it is now the second paragraph of the README. See [The
   script door runs on your machine](tickets/074-local-machine-scope.md).
+
+- **Teardown, an unbounded probe, and a trimmed line count.** Three measured
+  defects closed together: `stopAll` now finds the session's processes in
+  `/proc` instead of signalling the pids in the record (which had been dead
+  while the machine's were not), and deletes the record only once nothing it
+  finds is left; `Proc.run`/`status` pass a 10 s `timeout` and answer nothing for
+  a child they killed, so a wedged `wayvnc --version` can no longer hang
+  `openLane`; and `Script` counts the caller's lines against the source as sent
+  rather than a trimmed copy, so an indented script reports the line its error is
+  on. See [teardown](tickets/090-teardown-kills-pids-that-are-already-dead.md),
+  [the probe](tickets/092-no-timeout-on-a-subprocess-probe.md) and [the line
+  count](tickets/093-where-off-by-one.md).
