@@ -3,7 +3,7 @@ id: 092
 title: Proc.run and Proc.status can hang forever, and a session start now depends on one
 labels: [wayfinder:task]
 status: open
-assignee:
+assignee: lyh (via Claude)
 blocked_by: []
 ---
 

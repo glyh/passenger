@@ -3,7 +3,7 @@ id: 093
 title: A script's line numbers shift by the blank lines the caller indented with
 labels: [wayfinder:task]
 status: open
-assignee:
+assignee: lyh (via Claude)
 blocked_by: []
 ---
 

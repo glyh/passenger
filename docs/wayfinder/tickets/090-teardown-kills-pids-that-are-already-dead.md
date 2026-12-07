@@ -3,7 +3,7 @@ id: 090
 title: stopAll kills the pids in the record, and the session's live ones are different ones
 labels: [wayfinder:task]
 status: open
-assignee:
+assignee: lyh (via Claude)
 blocked_by: []
 ---
 
