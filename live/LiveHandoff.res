@@ -42,12 +42,10 @@ let main = async () => {
       None
     }
 
-  let lane = (await call("openLane", Dict.make()))->Option.getOr("")
   let _ = await call("browserStatus", Dict.make())
-  let _ = await call("showBrowser", {"lane": lane})
+  let _ = await call("showBrowser", Dict.make())
   let _ = await call("browserStatus", Dict.make())
-  let _ = await call("hideBrowser", {"lane": lane})
-  let _ = await call("destroyLane", {"lane": lane})
+  let _ = await call("hideBrowser", Dict.make())
 
   switch NestedSessions.listenerOn(port) {
   | Some((pid, command)) =>

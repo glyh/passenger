@@ -45,14 +45,18 @@ type pageOutcome =
 
 type scriptOutcome =
   /// A script that finished, and what the tab looked like afterwards.
-  | Ran({tab: string, returned: JSON.t, page: option<pageOutcome>})
+  ///
+  /// `tab` is `None` when the page was one-shot and has already been closed: a
+  /// reply that carried the id of a page that is gone would invite the next call
+  /// to pass it back and get `TAB_NOT_FOUND`. If it is here, it is open.
+  | Ran({tab: option<string>, returned: JSON.t, page: option<pageOutcome>})
   /// A script that did not finish -- bad source, a throw, or a handle.
   ///
   /// An outcome rather than an exception, for the same reason `blocked` is one:
   /// the caller's next move is to fix the script and call again, and it needs
   /// the line number and the state of the tab to do that. The tab is left
   /// exactly where the script left it.
-  | Failed({tab: string, code: Errors.code, error: string, where: string, page: option<pageOutcome>})
+  | Failed({tab: option<string>, code: Errors.code, error: string, where: string, page: option<pageOutcome>})
 
 let str = JSON.Encode.string
 
@@ -72,7 +76,9 @@ let str = JSON.Encode.string
 ///
 /// What a caller reads:
 ///
-///     tab           always -- the tab this ran on, and the handle to continue
+///     tab           only when the page is still open -- kept, or blocked. The
+///                   handle to continue on, and absent when a one-shot page
+///                   has already closed
 ///     returned      on success. absent when the script did not finish
 ///     code/error/   on failure, and their presence *is* the failure. absent on
 ///       where       success, so `if (r.error)` is the test
@@ -110,19 +116,26 @@ let wallChecked = page =>
   }
 
 let encode = outcome => {
+  let tabField = tab =>
+    switch tab {
+    | Some(tab) => [("tab", str(tab))]
+    | None => []
+    }
   let common = switch outcome {
   | Ran({tab, returned, page}) =>
-    [("tab", str(tab)), ("returned", returned)]
+    tabField(tab)
+    ->Array.concat([("returned", returned)])
     ->Array.concat([("wallChecked", JSON.Encode.bool(wallChecked(page)))])
     ->Array.concat(blockedField(page))
   | Failed({tab, code, error, where, page}) =>
-    [
-      ("tab", str(tab)),
+    tabField(tab)
+    ->Array.concat([
       ("code", str(Errors.codeToString(code))),
       ("error", str(error)),
       ("where", str(where)),
       ("wallChecked", JSON.Encode.bool(wallChecked(page))),
-    ]->Array.concat(blockedField(page))
+    ])
+    ->Array.concat(blockedField(page))
   }
   JSON.Encode.object(Dict.fromArray(common))
 }
@@ -173,6 +186,12 @@ let look = async (page, checkWall) =>
 /// wire -- and what the C# door's `object?` already did.
 let returnedOrNull: 'a => JSON.t = %raw(`v => (v === undefined ? null : v)`)
 
+let isBlocked = page =>
+  switch page {
+  | Some(Blocked(_)) => true
+  | _ => false
+  }
+
 /// The passthrough door: caller-supplied code, run against a page.
 ///
 /// Everything this project knows how to do to a page is reachable from here
@@ -180,16 +199,21 @@ let returnedOrNull: 'a => JSON.t = %raw(`v => (v === undefined ? null : v)`)
 /// 004). What this function adds is the envelope: which tab, a bounded clock,
 /// and a reading of the ending page -- so a challenge met halfway through a
 /// sequence comes back as `blocked`, not as a puzzling empty string.
-let run = async (~source, ~lane, ~tab as named=?, ~operationTimeoutS=?, ~checkWall=true) => {
+///
+/// **One-shot by default (ticket 094).** With no `tab` and no `keep`, the page
+/// this call opens is closed when the call returns, and the reply carries no
+/// `tab`. Two exceptions keep the page and return it: `keep: true`, and a call
+/// that ends `blocked` -- a wall page is the tab the human needs. A call that
+/// names `tab` never closes it; it was already someone's kept page.
+let run = async (~source, ~tab as named=?, ~keep=false, ~operationTimeoutS=?, ~checkWall=true) => {
 
-  let _ = await Lanes.sweep()
-  Lanes.require(lane)->ignore
-  Lanes.touch(lane)
+  let _ = await Tabs.sweep()
+  Tabs.touch()
 
   // Everything below detaches on the way out, including the ways out that
-  // throw -- `pageFor` refusing a tab this lane does not own is the common one.
+  // throw -- `pageFor` refusing a tab this session does not own is the common one.
   await Session.use(async session => {
-  let page = await Session.pageFor(session, lane, named)
+  let page = await Session.pageFor(session, named)
   // The tab this call drives goes to the front, and that is what keeps it
   // running: Chrome does not throttle the active tab of a window, it throttles
   // every other one.
@@ -233,10 +257,10 @@ let run = async (~source, ~lane, ~tab as named=?, ~operationTimeoutS=?, ~checkWa
 
   let outcome = switch await Script.execute(source, page) {
   | returned =>
-    Ran({tab, returned: returnedOrNull(returned), page: await look(page, checkWall)})
+    Ran({tab: None, returned: returnedOrNull(returned), page: await look(page, checkWall)})
   | exception Errors.Passenger({code, message, detail}) =>
     Failed({
-      tab,
+      tab: None,
       code,
       error: message,
       where: detail->Option.getOr(""),
@@ -251,7 +275,7 @@ let run = async (~source, ~lane, ~tab as named=?, ~operationTimeoutS=?, ~checkWa
   // alternative is a caller losing a tab id to an MCP internal error.
   | exception JsExn(e) =>
     Failed({
-      tab,
+      tab: None,
       code: ScriptRaised,
       error: Script.described(e),
       where: "",
@@ -260,14 +284,37 @@ let run = async (~source, ~lane, ~tab as named=?, ~operationTimeoutS=?, ~checkWa
   }
 
   // A script may have opened tabs of its own -- window.open, or a link with
-  // target="_blank". Attributing them to the lane that caused them is what keeps
-  // them from becoming invisible and uncollectable.
+  // target="_blank". Attributing them to the session that caused them is what
+  // keeps them from becoming invisible and uncollectable.
   let open_ = await Promise.all(
     session.context->Pw.pages->Array.map(p => Session.targetId(session, p)),
   )
 
-  Lanes.reconcile(open_, await Targets.openers())
-  Lanes.touch(lane)
-  outcome
+  Tabs.reconcile(open_, await Targets.openers())
+  Tabs.used(tab)
+
+  // Decide the page's fate after the script has run: a blocked page is the one
+  // the human needs, and `isBlocked` is only known from `look` above.
+  let blocked = switch outcome {
+  | Ran({page}) => isBlocked(page)
+  | Failed({page}) => isBlocked(page)
+  }
+  let kept = switch named {
+  | Some(_) => true
+  | None => keep || blocked
+  }
+  let returned = if kept {
+    Some(tab)
+  } else {
+    let _ = await Tabs.closeOne(tab)
+    None
+  }
+
+  Tabs.touch()
+
+  switch outcome {
+  | Ran({returned: value, page}) => Ran({tab: returned, returned: value, page})
+  | Failed({code, error, where, page}) => Failed({tab: returned, code, error, where, page})
+  }
   })
 }

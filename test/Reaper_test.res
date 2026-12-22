@@ -12,7 +12,7 @@
 let idle = 100
 let blind = Int.toFloat(idle * Reaper.blindMultiple)
 
-// Facts that say "reap it": nothing on screen, no lane holding a tab, and
+// Facts that say "reap it": nothing on screen, no session holding a tab, and
 // the last touch older than the horizon. Each case moves one of them.
 let at = (
   ~now=1000.0,
@@ -34,7 +34,7 @@ T.test("waits a second short of the horizon", () =>
 
 T.test("a screen claim holds the reap off", () => T.equal(at(~claims=["human"], ()), Reaper.Wait))
 
-T.test("a lane with a live tab holds the reap off", () =>
+T.test("a session with a live tab holds the reap off", () =>
   T.equal(at(~occupied=Reaper.Known([("L1", 1)]), ()), Reaper.Wait)
 )
 

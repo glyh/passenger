@@ -30,14 +30,14 @@ not an agent, is the one who should hold it:
     passenger hide [--force]  take it off screen again
     passenger stop [--force]  restart Chrome, losing the warm session
 
-`show` is `showBrowser` without a lane -- the same viewer, claimed on your
-behalf, for when you want to look at what an agent is doing or fix something
-in the profile by hand. The screen is refcounted per lane, so your look holds a
-claim of its own and no agent's `hideBrowser` takes the window out from under
-you.
+`show` is `showBrowser` for the person at the keyboard -- the same viewer,
+claimed on your behalf, for when you want to look at what an agent is doing or
+fix something in the profile by hand. The screen is refcounted, so your look
+holds a claim of its own and no agent's `hideBrowser` takes the window out from
+under you.
 
 The two `--force` flags are the same rule twice: `hide --force` drops every
-lane's claim, and `stop` throws away the logged-in session. Both refuse first
+claim, and `stop` throws away the logged-in session. Both refuse first
 and say what would be lost, and neither is a tool, because an agent that hits a
 timeout and helpfully "resets" the browser costs its owner a captcha someone was
 halfway through -- or every login on the machine.
@@ -72,19 +72,19 @@ the shellHook to **stdout**, which corrupts any stdio protocol. This flake's
 hook prints to stderr for that reason. `nix run` does not run the hook at all,
 which is why the registration above is the simpler of the two.
 
-Tools: `openLane`, `setTtl`, `script`, `listTabs`, `closeTabs`,
-`closeAllTabs`, `destroyLane`, `showBrowser`, `hideBrowser`,
+Tools: `script`, `listTabs`, `closeTabs`, `showBrowser`, `hideBrowser`,
 `browserStatus`.
 
 Four choices worth knowing, all deliberate:
 
-- **An agent opens a lane first.** One Chrome is shared by every agent on the
-  machine -- two sessions are two processes, and subagents of one session share
-  a single process, so nothing in the transport tells the likely colliders
-  apart. A lane owns the tabs opened in it: nobody else can see, list or close
-  them. It collects itself after 30 minutes of quiet, closing its tabs. The
-  parameter is required rather than defaulted, because a caller isolated by
-  accident cannot tell which lane it is in.
+- **A session owns its tabs, and the server owns their lifetime.** One Chrome
+  is shared by every agent on the machine, and every MCP client has its own
+  `passenger serve` process -- so the connection already gives a session its
+  scope. A tab belongs to the session that opened it: nobody else can see, list
+  or close it. A `script` with no `tab` is one-shot and closes its page on
+  return unless `keep: true` or the call ended `blocked`; kept tabs are
+  collected after 15 minutes idle, and a tab a human is looking at through
+  `showBrowser` is pinned while the claim stands.
 - **`script` does not wait for a human.** A tool call that hangs for
   five minutes while someone hunts for a captcha is a bad citizen, so a blocked
   page comes straight back with a `blocked` field saying what is in the way and
@@ -123,7 +123,7 @@ lives in the shell.
       Service.res     the one script orchestration
       Session.res     attaching Playwright, and the rescue when a tab wedges it
       Browser.res     Chrome daemon lifecycle
-      Lanes.res       which lane owns which tab, and when its time is up
+      Tabs.res        which session owns which tab, and when its time is up
       Targets.res     Chrome's targets over CDP, going around Playwright
       Probe.res       measuring a live page into a probe record
       Geometry.res    at what density the nested browser renders
@@ -421,7 +421,7 @@ anywhere else, say where with `PASSENGER_NOVNC`.
 There is no wrapper outside nix, so this is your PATH, not the package's. A
 client that launches servers with a stripped environment has to be told.
 
-**2. Node 22 or newer.** `node:sqlite` (the lane registry) and a global
+**2. Node 22 or newer.** `node:sqlite` (the tab registry) and a global
 `WebSocket` (the CDP socket) are both builtins there, which is why neither is a
 dependency.
 

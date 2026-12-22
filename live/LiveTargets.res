@@ -1,4 +1,4 @@
-// Targets and the live lane seam, against whatever Chrome is already running.
+// Targets and the live tab seam, against whatever Chrome is already running.
 //
 // Not a test, and it cannot be one: it needs a browser. The state directory goes
 // to a temp path first so this can never touch a real registry.
@@ -27,14 +27,14 @@ let main = async () => {
   Console.log("browserSocket: " ++ (await Targets.browserSocket())->String.slice(~start=0, ~end=40))
   Console.log("stuckSummary: " ++ (await Targets.stuckSummary()))
 
-  let (open_, orphaned) = await Lanes.counts()
+  let (open_, unowned) = await Tabs.counts()
   Console.log(
-    `counts through the live seam: open=${open_->Int.toString} orphaned=${orphaned->Int.toString}`,
+    `counts through the live seam: open=${open_->Int.toString} unowned=${unowned->Int.toString}`,
   )
-  let swept = await Lanes.sweep()
+  let swept = await Tabs.sweep()
   Console.log(
-    `sweep collected: ${swept->Array.length->Int.toString} | orphan now holds ` ++
-    Lanes.tabsOf(Lanes.orphan)->Array.length->Int.toString,
+    `sweep collected: ${swept->Array.length->Int.toString} | this session holds ` ++
+    Tabs.tabsOf()->Array.length->Int.toString,
   )
 }
 

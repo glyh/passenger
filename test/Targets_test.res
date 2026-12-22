@@ -111,7 +111,7 @@ T.test("the order does not follow whichever tab answered first", () => {
   T.equal(Targets.summaryOf([Uncommitted, Silent]), Targets.summaryOf([Silent, Uncommitted]))
 })
 
-// --- The opener map, which is how a popup finds its lane (ticket 040).
+// --- The opener map, which is how a popup finds its session (tickets 040, 094).
 
 T.test("a popup's opener is read out of the target list", () => {
   let reply = Some(
@@ -122,7 +122,7 @@ T.test("a popup's opener is read out of the target list", () => {
     ]}}`),
   )
   // Only the popup: a parent with no opener has nothing to record, and a service
-  // worker is not a tab any lane can own.
+  // worker is not a tab any session can own.
   T.equal(Targets.openersOf(reply)->Dict.toArray, [("POPUP", "PARENT")])
 })
 

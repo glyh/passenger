@@ -2,8 +2,8 @@
 id: 080
 title: A fleet of callers exhausts the machine, and the caller that leaks is not the one that read the schema
 labels: [wayfinder:grilling]
-status: open
-assignee:
+status: closed
+assignee: lyh (via pi)
 blocked_by: []
 ---
 
@@ -138,3 +138,14 @@ paragraph that needs the second process, not a new ticket.
   when the leaking process cannot be interrogated afterwards. Prose has been
   tried and lost twice on the same day; a third attempt needs to say why it
   would fare differently.
+
+## Answer
+
+Answered by [094](094-session-owns-its-tabs.md) in the direction this ticket
+named as its own evidence: the 46th tab is not created. A `script` with no
+`tab` is one-shot and closes its page on return unless `keep: true` or the call
+ended `blocked` (the page a human is about to solve), so a caller that never
+passes a tab leaves nothing behind. Kept tabs are swept after 15 minutes idle,
+and a tab shown through `showBrowser` is pinned only while the screen claim
+stands. No budget was added; a one-shot fleet does not reach the ceiling. The
+rules and the screen-claim pin are covered in `test/Tabs_test.res`.

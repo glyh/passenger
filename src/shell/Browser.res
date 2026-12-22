@@ -114,10 +114,10 @@ let start = async (~hidden=true) =>
     // cannot claim that port and the stale server keeps answering viewers with
     // the empty compositor it is still attached to.
     let reaped = await NestedSessions.reapStale()
-    // Every row in the lane registry names a CDP target id from the browser that
+    // Every row in the tab registry names a CDP target id from the browser that
     // just went away, and Chrome never hands those ids out again. Kept, they
     // would make `listTabs` promise tabs that cannot exist.
-    Lanes.reset()
+    Tabs.reset()
 
     Fs.mkdirp(Config.profileDir())
     let argv = [
@@ -169,8 +169,8 @@ let start = async (~hidden=true) =>
       // What replaced them is `Service.run` bringing the tab a call is driving to
       // the front, since Chrome never throttles the active tab. Every tab a
       // caller left behind now gets throttled the way a human's browser throttles
-      // it -- which is also the point: the cost of a forgotten tab is bounded by
-      // Chrome's own rule rather than by the lane TTL (079, 080).
+      // it -- which is also the point: the cost of a forgotten tab is bounded
+      // by Chrome's own rule and the tab idle sweep (079, 080, 094).
       argv->Array.concat([`--class=${Launch.wmClass}`])
     } else {
       argv

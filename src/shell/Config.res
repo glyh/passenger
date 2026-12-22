@@ -8,7 +8,7 @@
 // the test suite could swap the whole thing. Here each setting is its own `ref`,
 // for the same purpose reached the shorter way: a suite points the state
 // directory at a temp path before anything opens the registry, so it never
-// writes a developer's real `lanes.db`. The `unit ->` on the derived paths is
+// writes a developer's real `tabs.db`. The `unit ->` on the derived paths is
 // what keeps that honest -- read a ref once into a `let` at module level and a
 // test's later assignment would not be seen.
 
@@ -62,7 +62,7 @@ let attachTimeoutS = ref(int("PASSENGER_ATTACH_TIMEOUT", 15, 1, 2147483647))
 /// and everything spawned with it taken down. Chrome starts on demand and
 /// nothing else ever ended it, so a laptop that read one page at 10:00 used
 /// to run the whole nested stack until shutdown; the reaper (ticket 076) is
-/// what closes that. Zero is `Lanes.noTtl`'s spelling carried over: never.
+/// what closes that. Zero means never: no idle stop at all.
 /// The blind horizon -- reaping a browser that stopped answering -- is
 /// derived from this one, 8x, so one variable governs both and "never"
 /// cannot be argued with half of.

@@ -5,7 +5,7 @@
 // /proc read that is a syscall away from returning, and the async forms would
 // turn a pure predicate like "is this pid alive" into a promise that then has to
 // travel through every rule that asks it -- which is the one signature change
-// this port has already paid for once, in `Lanes.chromeTabs`.
+// this port has already paid for once, in `Tabs.chromeTabs`.
 
 type stats
 type dirent

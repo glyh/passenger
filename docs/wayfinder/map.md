@@ -53,20 +53,20 @@ this side matches. Four mechanisms have now been deleted for crossing that line
 Fetched that says this reads like a
 wall](tickets/038-a-fetched-that-says-this-reads-like-a-wall.md).
 
-**A lane is bookkeeping, not memory.** Ticket 019 forbids the tool holding
-durable knowledge about a *site* behind the agent's back. Lane membership is a
-different animal and the distinction is now load-bearing: it is about this
-session's own tabs, the caller can read all of it back with `list_tabs`, and it
-does not survive a Chrome restart. State that fails any of those three is 019's
-problem again. See [A lane owns its
-tabs](tickets/040-a-lane-owns-its-tabs.md).
+**Tab ownership is bookkeeping, not memory.** Ticket 019 forbids the tool
+holding durable knowledge about a *site* behind the agent's back. Which session
+owns a tab is a different animal: it is about this session's own tabs, the
+caller can read its kept tabs back with `listTabs`, and it does not survive a
+Chrome restart. State that fails any of those three is 019's problem again. See
+[A session owns its tabs](tickets/094-session-owns-its-tabs.md), which replaced
+040's lane with the connection itself.
 
-**Lanes partition ownership, not availability.** One profile is one Chrome and
-one attach, and attaching initialises every open tab — so a tab wedged in any
-lane still costs every lane, and freeing it can stop another lane's navigation
-(ticket 012's closing trade). Not fixable short of separate profiles, which
-would throw away the warm session, so it is measured and named rather than
-prevented.
+**Sessions partition ownership, not availability.** One profile is one Chrome
+and one attach, and attaching initialises every open tab — so a tab wedged in
+any session still costs every session, and freeing it can stop another
+session's navigation (ticket 012's closing trade). Not fixable short of
+separate profiles, which would throw away the warm session, so it is measured
+and named rather than prevented.
 
 **`walker.js` is `markdown.js`.** Renamed 2026-08-24; it now sits in
 `skills/using-passenger/scripts/`, beside `unstrip-asides.js` and `pictures.js`
@@ -952,6 +952,17 @@ get](tickets/020-how-thin-can-this-layer-get.md).
   written, 042's stuck-lane list included, had never once reached an agent**. One
   line in the constructor, not the catch block the ticket proposed. Closes
   [026](tickets/026-one-description-two-doors.md). 89 green.
+
+- [A session owns its tabs, and one-shot scripts close their page](tickets/094-session-owns-its-tabs.md)
+  — **closed: the lane is gone; the MCP connection is the scope and the server
+  owns tab lifetime.** `openLane`, `setTtl`, `destroyLane`, `closeAllTabs` and
+  every `lane` argument are deleted (`src/shell/Lanes.res` → `Tabs.res`). A
+  `script` with no `tab` is one-shot and closes its page on return unless
+  `keep: true` or the call ended `blocked`; the reply omits `tab` when the page
+  is gone. Kept tabs are swept after 15 minutes idle, a shown tab is pinned
+  while the screen claim stands, and a dead client's claim is dropped by pid.
+  Answers [079](tickets/079-a-forgotten-lane-cannot-be-reclaimed.md) and
+  [080](tickets/080-subagent-fleet-exhaustion.md); `npm test` 175/175.
 
 ## Fog
 

@@ -35,7 +35,7 @@ let blindMultiple = 8
 /// Whether Chrome answered the tabs question this round. `Known` is the
 /// answer, `Unknown` is Chrome's silence -- the distinction `occupied`
 /// collapses for `stop` and the reaper lives on: a clock that cannot see
-/// that the lanes are empty does not know the browser is idle.
+/// that the tabs are gone does not know the browser is idle.
 type occupied =
   | Known(array<(string, int)>)
   | Unknown
@@ -47,7 +47,7 @@ type verdict =
 
 /// One round of the question "does the browser go now".
 ///
-/// `Fire` wants all three facts agreeing: the horizon passed, no lane holds
+/// `Fire` wants all three facts agreeing: the horizon passed, no session holds
 /// a live tab, nobody holds the screen. `FireBlind` wants the same two
 /// registry facts plus *two* clocks run out -- the idle clock, so nobody
 /// even tried the browser lately (a wedged browser still gets touched by
@@ -156,19 +156,19 @@ let summon = () => {
 
 // --- the sweep, with its presentation half ----------------------------------
 
-/// The sweep every lane-taking call already runs, with the piece that makes
-/// collecting a lane hold for the screen: a lane whose clock ran out takes
-/// its claim with it, and nothing else would then put the viewer away -- so
-/// the sweep that frees the last claim is also what dismisses it.
+/// The sweep every tool call already runs, with the piece that keeps the
+/// screen honest: dropping a dead session's claim may release the last one, and
+/// nothing else would then put the viewer away -- so the sweep that frees the
+/// last claim is also what dismisses it.
 ///
-/// Moved here from `Main.housekeep` so the reaper's tick can run it too:
-/// `openLane` promises a lane "collects itself after 30 minutes of no
-/// calls", and with no call arriving, nothing used to collect it. The
-/// promise is kept on the tick now, in the hours before the horizon.
+/// Moved here from `Main.housekeep` so the reaper's tick can run it too: with
+/// no call arriving, nothing would collect a kept tab that went idle or drop
+/// the claim of a client that died, and the promise that tabs collect
+/// themselves would be kept only by the next call (ticket 077, 094).
 let sweepPresentation = async () => {
-  let holders = Lanes.screenClaims()
-  let collected = await Lanes.sweep()
-  if holders->Array.some(h => collected->Array.includes(h)) && Lanes.screenClaims()->Array.length == 0 {
+  let holders = Tabs.screenClaims()
+  let _ = await Tabs.sweep()
+  if holders->Array.length > 0 && Tabs.screenClaims()->Array.length == 0 {
     Present.select().dismiss()
   }
 }
@@ -218,17 +218,17 @@ let describe = (~blind, ~idleS) => {
 /// Written *before* the teardown, deliberately: the teardown's SIGKILL
 /// escalation can take seconds, and the note is the only explanation a
 /// caller gets if the process dies mid-way. Deliver-once (076, amended):
-/// the note is consumed by the one error that needs it -- `laneNotFound`,
-/// at the tool door in `Main` -- read passively by `browserStatus`, cleared
-/// by a human `passenger stop`, overwritten by the next reap. Never cleared
-/// by a start, which is what lets it survive the very restart that erased
-/// the lane it explains.
+/// the note is consumed by the one error that needs it -- `tabNotFound`, at the
+/// tool door in `Main` -- read passively by `browserStatus`, cleared by a human
+/// `passenger stop`, overwritten by the next reap. Never cleared by a start,
+/// which is what lets it survive the very restart that erased the tabs it
+/// explains.
 let writeNote = (~blind, ~idleS) => {
   Fs.mkdirp(Config.stateDir.contents)
   Fs.writeFileSync(
     noteFile(),
     `browser stopped at ${nowIso()} -- ${describe(~blind, ~idleS)}; ` ++
-    "the next call starts a fresh one; open a new lane",
+    "the next call starts a fresh one; your kept tabs are gone",
   )
 }
 
@@ -238,7 +238,7 @@ let peekNote = () => Fs.readText(noteFile())->Option.map(t => t->String.trim)
 
 /// Read and consume. The one deleter that is not a human: the note exists
 /// to explain a specific surprise, and it is delivered at that surprise or
-/// not at all. A second caller whose lane died the same death gets the bare
+/// not at all. A second caller whose tab died the same death gets the bare
 /// error -- one delivery is one delivery, the owner's ruling.
 let takeNote = () => {
   let note = peekNote()

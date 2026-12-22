@@ -90,7 +90,7 @@ let verdict = (reply: option<JSON.t>): option<wedge> =>
 /// Pure: the opener map out of one `Target.getTargets` answer.
 ///
 /// A page that calls `window.open`, or a link with `target="_blank"`, creates a
-/// target nobody asked this tool for. Attributing it to the lane that caused it
+/// target nobody asked this tool for. Attributing it to the session that caused it
 /// needs a record of causation, and Chrome has one: `openerId`. Guessing from
 /// timing or URL was the alternative, and it is the kind of heuristic this
 /// project keeps deleting.
@@ -289,7 +289,7 @@ let remedy = w =>
 /// indistinguishable from a tab on a merely slow host -- both are waiting on
 /// headers, and no field separates them -- so this does stop a navigation
 /// someone may have wanted. What it weighs against is that the same navigation
-/// has been failing every call in every lane for the whole attach timeout, and
+/// has been failing every call in every session for the whole attach timeout, and
 /// that re-navigating is cheap where a bricked tool is not.
 let unstick = async (~deadlineS=probeDeadlineS) => {
   let freed = []

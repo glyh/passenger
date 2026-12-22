@@ -147,7 +147,7 @@ let requireVnc = async () =>
 
 /// Putting Chrome back into a window, filled in by `Browser` when it loads.
 ///
-/// A seam rather than a call, and the same one `Lanes.chrome` is: the body
+/// A seam rather than a call, and the same one `Tabs.chrome` is: the body
 /// lives in `Browser`, which is Playwright, and Playwright is exactly what the
 /// idle reaper's watchdog cannot afford to import (ticket 076) -- it reaches
 /// this module for `dismiss` and nothing else. Presenting is always downstream
@@ -351,12 +351,12 @@ let select = () =>
 
 /// Drop the human's claim if the window it stands for is gone.
 ///
-/// Nothing releases it otherwise: the reserved lane has no TTL, so a person who
-/// opens the viewer with `show` and then closes it with the mouse -- which is
-/// the obvious way to close a window -- leaves a claim behind forever. The cost
-/// is not hypothetical: it is `passenger stop` refusing with "the browser is on
-/// screen for 1 lane(s): human -- somebody may be mid-handoff" when nothing is
-/// on screen and nobody is anywhere near a handoff.
+/// Nothing releases it otherwise: the human claim has no clock of its own, so a
+/// person who opens the viewer with `show` and then closes it with the mouse --
+/// which is the obvious way to close a window -- leaves a claim behind forever.
+/// The cost is not hypothetical: it is `passenger stop` refusing with "the
+/// browser is on screen for 1 claim(s): human -- somebody may be mid-handoff"
+/// when nothing is on screen and nobody is anywhere near a handoff.
 ///
 /// Only for presenters that can see their own window. The `web` one reports
 /// `presented() == false` always, and treating that as "the window is gone"
@@ -370,7 +370,7 @@ let dropStaleHumanClaim = presenter =>
   if (
     presenter.observesPresence &&
     !presenter.presented() &&
-    Lanes.screenClaims()->Array.includes(Lanes.human)
+    Tabs.screenClaims()->Array.includes(Tabs.human)
   ) {
-    Lanes.releaseScreen(Lanes.human)->ignore
+    Tabs.releaseScreen(Tabs.human)->ignore
   }

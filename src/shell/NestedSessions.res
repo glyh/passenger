@@ -289,7 +289,7 @@ let live = () => current()->Option.filter(sessionAlive)
 ///
 /// A connect probe, the same act the C# side performed with a TcpClient. Node's
 /// sockets are asynchronous only, so this is the second place the runtime turns
-/// a synchronous question into a promise -- and unlike `Lanes.chromeTabs` it
+/// a synchronous question into a promise -- and unlike `Tabs.chromeTabs` it
 /// stops here, because the two callers (`freePort`, `Webserve.listening`) are
 /// both already async.
 type socket

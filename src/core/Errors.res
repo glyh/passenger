@@ -36,7 +36,6 @@ type code =
   | ScriptRaised
   | ScriptReturnNotJson
   | TabNotFound
-  | LaneNotFound
 
 // `codeToString`, not `value`: the latter was `ErrorCodeNames.Value(this
 // ErrorCode)` on the C# side, an extension-method name that means nothing here.
@@ -65,7 +64,6 @@ let codeToString = code =>
   | ScriptRaised => "SCRIPT_RAISED"
   | ScriptReturnNotJson => "SCRIPT_RETURN_NOT_JSON"
   | TabNotFound => "TAB_NOT_FOUND"
-  | LaneNotFound => "LANE_NOT_FOUND"
   }
 
 /// Every failure this tool raises on purpose.
@@ -105,33 +103,22 @@ let handoffTimeout = (~blockerName, ~seconds) => Passenger({
   detail: None,
 })
 
-/// The tab a call named is not in this lane.
+/// The tab a call named is not this session's to drive.
 ///
-/// Gone -- closed, or from a browser since restarted -- or open and owned by
-/// somebody else, which a caller cannot tell apart and must not be able to. A
-/// lane sees only its own tabs (ticket 040), so a tab id it was never given has
-/// to be indistinguishable from one that does not exist; naming the difference
-/// would leak the fact that another lane is holding something.
+/// Gone -- closed, or from a browser since restarted -- or owned by somebody
+/// else, which a caller cannot tell apart and must not be able to. A session
+/// sees only its own tabs, so a tab id it was never given has to be
+/// indistinguishable from one that does not exist; naming the difference would
+/// leak the fact that another session is holding something.
 ///
-/// The detail used to list every open tab in the browser. Under lanes that is
+/// The detail used to list every open tab in the browser. Under sessions that is
 /// both a leak and useless advice, since none of those ids would be usable.
-let tabNotFound = (~tab, ~lane, ~openTabs) => Passenger({
+let tabNotFound = (~tab, ~openTabs) => Passenger({
   code: TabNotFound,
-  message: `no tab ${tab} in lane ${lane}`,
+  message: `no tab ${tab} in this session`,
   detail: Some(
     openTabs->Array.length > 0
-      ? "open in this lane: " ++ openTabs->Array.join(", ")
-      : "this lane has no tabs",
+      ? "open in this session: " ++ openTabs->Array.join(", ")
+      : "this session has no tabs",
   ),
-})
-
-/// The lane a call named does not exist, or its clock ran out.
-///
-/// Not distinguished from "expired", deliberately: a lane whose TTL passed has
-/// had its tabs closed, so there is nothing left for the caller to do with the
-/// id either way. Both answers are "open a new one".
-let laneNotFound = lane => Passenger({
-  code: LaneNotFound,
-  message: `no lane ${lane}`,
-  detail: Some("it expired, or never existed; open one with openLane"),
 })

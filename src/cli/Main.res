@@ -64,12 +64,6 @@ let int = (args, name, ~fallback) =>
 let intOpt = (args, name) =>
   args->Dict.get(name)->Option.flatMap(v => v->JSON.Decode.float)->Option.map(f => f->Float.toInt)
 
-let requiredInt = (args, name) =>
-  switch args->Dict.get(name)->Option.flatMap(v => v->JSON.Decode.float) {
-  | Some(f) => f->Float.toInt
-  | None => missing(name, "a number")
-  }
-
 let bool = (args, name, ~fallback) =>
   args->Dict.get(name)->Option.flatMap(v => v->JSON.Decode.bool)->Option.getOr(fallback)
 
@@ -88,25 +82,15 @@ let ensureDaemon = async () =>
     (await Browser.start())->ignore
   }
 
-/// Collect expired lanes, then check the caller's is still one of them.
+/// Collect expired tabs and dead claims, then record this session's activity.
 ///
-/// Order matters: a lane that expired between calls is still a row until the
-/// sweep reaches it, so checking first would let a doomed lane through and fail
-/// later on a dangling foreign key rather than saying LANE_NOT_FOUND.
-///
-/// A lane holding the screen when its clock runs out takes its claim with it,
-/// and nothing else would then put the viewer away -- so the sweep that frees the
-/// last claim is also what dismisses it.
-let housekeep = async (~lane=?) => {
-  // The sweep and its presentation half moved to `Reaper` (ticket 077) so the
-  // watchdog's tick could run the same one: with no call arriving, nothing
-  // used to keep `openLane`'s promise that a lane collects itself.
+/// The sweep and its presentation half live in `Reaper` (tickets 077, 094) so
+/// the watchdog's tick can run the same one: with no call arriving, nothing
+/// would otherwise collect a kept tab, or put the viewer away when the screen
+/// claim a dead session left behind is the last one.
+let housekeep = async () => {
   await Reaper.sweepPresentation()
-
-  switch lane {
-  | Some(lane) => Lanes.require(lane)->ignore
-  | None => ()
-  }
+  Tabs.touch()
 }
 
 // --- the tools --------------------------------------------------------------
@@ -130,8 +114,11 @@ This tool does not interpret pages, and does not measure them either.
 Extraction is yours to write and so is measurement; the \`using-passenger\`
 skill carries both recipes.
 
-The tab stays open and comes back in \`tab\`, so a sequence continues across
-calls.`,
+With no \`tab\` this is a one-shot page: closed when the call returns, and the
+reply carries no \`tab\`. Pass \`keep: true\` to keep it, or pass a \`tab\` back
+from a previous reply to continue on that page. A call that ends \`blocked\`
+always keeps its page and returns the \`tab\` -- that page is the one a human
+needs. \`listTabs\` lists the pages this session has kept.`,
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -144,13 +131,13 @@ page: await Page.goto(url); return await Page.innerText("body");
 For markdown with links and headings, run scripts/markdown.js from the
 \`using-passenger\` skill.`,
       },
-      "lane": {
-        "type": "string",
-        "description": "Your lane, from openLane. Tabs opened here are yours: no other caller sees them, and none can close them.",
-      },
       "tab": {
         "type": "string",
-        "description": "Which tab to run against, from a previous reply or from listTabs. Omit for a fresh blank tab.",
+        "description": "Which kept tab to run against, from a previous reply or from listTabs. Omit for a fresh one-shot page.",
+      },
+      "keep": {
+        "type": "boolean",
+        "description": "Keep this call's page open after it returns and hand its \`tab\` back. Without it, a script with no \`tab\` opens a fresh page and closes it on return; a \`blocked\` result is kept either way. Ignored when \`tab\` was passed, which is already a kept page.",
       },
       "operationTimeoutSeconds": {
         "type": "integer",
@@ -171,7 +158,7 @@ round trips. The reply then says \`wallChecked: false\`, so it never implies a
 check that did not happen.`,
       },
     },
-    "required": ["source", "lane"],
+    "required": ["source"],
   },
 }
 
@@ -180,60 +167,10 @@ check that did not happen.`,
 let noProperties: Dict.t<JSON.t> = Dict.make()
 let nothingRequired: array<string> = []
 
-let openLaneTool = {
-  "name": "openLane",
-  "description": `Open a lane and return its id. Call this before anything else.
-
-A lane owns the tabs opened in it. Nothing outside it can see or close them,
-and nothing it does reaches another caller's tabs. It collects itself after 30
-minutes of no calls, closing its tabs -- \`setTtl\` when you know you will be
-waiting longer than that.
-
-The browser itself stops after PASSENGER_IDLE_STOP (45m by default) in which
-nobody, in any lane, called anything; every lane is gone with it, and the next
-call starts a fresh browser. A lane id does not survive that.`,
-  "inputSchema": {"type": "object", "properties": noProperties, "required": nothingRequired},
-}
-
-let setTtlTool = {
-  "name": "setTtl",
-  "description": `Change how long this lane may sit idle before it is collected.
-
-Every call naming the lane restarts its clock, so this is for waits you are
-about to start rather than for work in progress -- asking a human for something
-slow, most often.
-
-This clock is the lane's, not the browser's: a lane set to wait longer than
-PASSENGER_IDLE_STOP (45m by default) still dies with the browser, which stops
-when nobody in any lane has called anything for that long.`,
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "lane": {"type": "string", "description": "The lane, from openLane."},
-      "minutes": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 1440,
-        "description": "Quiet time before this lane and its tabs are collected.",
-      },
-    },
-    "required": ["lane", "minutes"],
-  },
-}
-
 let listTabsTool = {
   "name": "listTabs",
-  "description": "List the tabs in a lane, so a script can be pointed at one of them.",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "lane": {
-        "type": "string",
-        "description": "Whose tabs to list. Your own lane, or 'orphan' for tabs no lane claims -- what a page opened by itself, or a human opened during a handoff.",
-      },
-    },
-    "required": ["lane"],
-  },
+  "description": "List the tabs this session still has open, so a script can be pointed at one of them.",
+  "inputSchema": {"type": "object", "properties": noProperties, "required": nothingRequired},
 }
 
 let closeTabsTool = {
@@ -242,37 +179,13 @@ let closeTabsTool = {
   "inputSchema": {
     "type": "object",
     "properties": {
-      "lane": {"type": "string", "description": "The lane the tabs are in."},
       "tabs": {
         "type": "array",
         "items": {"type": "string"},
         "description": "Which tabs to close, from listTabs or a previous reply. Naming them is required: closing is not something to ask for by omission.",
       },
     },
-    "required": ["lane", "tabs"],
-  },
-}
-
-let closeAllTabsTool = {
-  "name": "closeAllTabs",
-  "description": "Close every tab in this lane. The lane stays open and reusable.",
-  "inputSchema": {
-    "type": "object",
-    "properties": {"lane": {"type": "string", "description": "The lane to empty."}},
-    "required": ["lane"],
-  },
-}
-
-let destroyLaneTool = {
-  "name": "destroyLane",
-  "description": `Close this lane's tabs and end the lane. The id stops working.
-
-Say this when you are done, rather than leaving tabs parked until the TTL
-reaches them.`,
-  "inputSchema": {
-    "type": "object",
-    "properties": {"lane": {"type": "string", "description": "The lane to end."}},
-    "required": ["lane"],
+    "required": ["tabs"],
   },
 }
 
@@ -292,13 +205,9 @@ on, read the tab afterwards and judge for yourself.`,
   "inputSchema": {
     "type": "object",
     "properties": {
-      "lane": {
-        "type": "string",
-        "description": "Your lane. It holds a claim on the screen until you call hideBrowser, so another caller finishing its work cannot take the window away from the person you just asked for help.",
-      },
       "tab": {
         "type": "string",
-        "description": "Bring this tab to the front first, from a previous reply or from listTabs, so the human lands on the page you mean.",
+        "description": "Bring this tab to the front first, from a previous reply or from listTabs, so the human lands on the page you mean. It is pinned against the idle sweep while the viewer is up, as is any tab the human opens during the handoff.",
       },
       "waitSeconds": {
         "type": "integer",
@@ -315,14 +224,8 @@ on, read the tab afterwards and judge for yourself.`,
         "type": "boolean",
         "description": "Send a desktop notification or webhook. Set this when the human is not watching this conversation -- running unattended, or on a machine they are not sitting at.",
       },
-      "ttlMinutes": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 1440,
-        "description": "Raise the lane's idle timeout for this handoff. A human who wanders off for longer than the lane's TTL comes back to a tab that was collected.",
-      },
     },
-    "required": ["lane"],
+    "required": nothingRequired,
   },
 }
 
@@ -331,18 +234,9 @@ let hideBrowserTool = {
   "description": `Release your claim on the screen, tucking the browser away if you were the last
 one holding it.
 
-This closes nothing: your tabs stay open and your lane stays yours.
-\`closeTabs\` closes pages, \`destroyLane\` ends the lane.`,
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "lane": {
-        "type": "string",
-        "description": "The lane releasing the screen. The viewer stays up while any other lane still holds a claim.",
-      },
-    },
-    "required": ["lane"],
-  },
+This closes nothing: your kept tabs stay open and idle tabs are collected on
+their own. \`closeTabs\` closes pages by name.`,
+  "inputSchema": {"type": "object", "properties": noProperties, "required": nothingRequired},
 }
 
 let browserStatusTool = {
@@ -361,12 +255,8 @@ external tool: {..} => JSON.t = "%identity"
 
 let tools = [
   tool(scriptTool),
-  tool(openLaneTool),
-  tool(setTtlTool),
   tool(listTabsTool),
   tool(closeTabsTool),
-  tool(closeAllTabsTool),
-  tool(destroyLaneTool),
   tool(showBrowserTool),
   tool(hideBrowserTool),
   tool(browserStatusTool),
@@ -378,31 +268,17 @@ let call = async (name, a) =>
     await ensureDaemon()
     let outcome = await Service.run(
       ~source=a->string("source"),
-      ~lane=a->string("lane"),
       ~tab=?a->optionalString("tab"),
+      ~keep=a->bool("keep", ~fallback=false),
       ~operationTimeoutS=?a->intOpt("operationTimeoutSeconds"),
       ~checkWall=a->bool("checkWall", ~fallback=true),
     )
     json(Service.encode(outcome))
 
-  | "openLane" =>
-    await ensureDaemon()
-    await housekeep()
-    text(Lanes.openLane())
-
-  | "setTtl" =>
-    let lane = a->string("lane")
-    let minutes = a->requiredInt("minutes")
-    await housekeep(~lane)
-    Lanes.setTtl(lane, minutes * 60)
-    text(`lane ${lane} expires after ${minutes->Int.toString} min of quiet`)
-
   | "listTabs" =>
     await ensureDaemon()
-    let lane = a->string("lane")
-    await housekeep(~lane)
-    Lanes.touch(lane)
-    let mine = Lanes.tabsOf(lane)
+    await housekeep()
+    let mine = Tabs.tabsOf()
     json(
       JSON.Encode.array(
         (await Targets.pages())
@@ -419,30 +295,12 @@ let call = async (name, a) =>
 
   | "closeTabs" =>
     await ensureDaemon()
-    let lane = a->string("lane")
     let tabs = a->strings("tabs")
-    await housekeep(~lane)
-    Lanes.touch(lane)
-    text(`closed ${(await Lanes.closeTabs(lane, tabs))->Int.toString} tab(s)`)
-
-  | "closeAllTabs" =>
-    await ensureDaemon()
-    let lane = a->string("lane")
-    await housekeep(~lane)
-    Lanes.touch(lane)
-    text(`closed ${(await Lanes.closeTabs(lane, Lanes.tabsOf(lane)))->Int.toString} tab(s)`)
-
-  | "destroyLane" =>
-    await ensureDaemon()
-    let lane = a->string("lane")
-    await housekeep(~lane)
-    let closed = await Lanes.closeTabs(lane, Lanes.tabsOf(lane))
-    Lanes.destroy(lane)
-    text(`closed ${closed->Int.toString} tab(s), lane ${lane} is gone`)
+    await housekeep()
+    text(`closed ${(await Tabs.closeTabs(tabs))->Int.toString} tab(s)`)
 
   | "showBrowser" =>
     await ensureDaemon()
-    let lane = a->string("lane")
     let tab = a->optionalString("tab")
     let waitSeconds = a->int("waitSeconds", ~fallback=0)
     let until =
@@ -450,19 +308,14 @@ let call = async (name, a) =>
       ->optionalString("until")
       ->Option.flatMap(Models.parseWaitFor)
       ->Option.getOr(Models.Closed)
-    await housekeep(~lane)
-    switch a->Dict.get("ttlMinutes")->Option.flatMap(v => v->JSON.Decode.float) {
-    | Some(minutes) => Lanes.setTtl(lane, minutes->Float.toInt * 60)
-    | None => ()
-    }
-
-    Lanes.touch(lane)
-    Lanes.claimScreen(lane)
+    await housekeep()
+    Tabs.claimScreen(~pinned=?tab, ())
     switch tab {
     | Some(tab) =>
       await Session.use(async session =>
-        await Handoff.bringToFront(await Session.pageFor(session, lane, Some(tab)))
+        await Handoff.bringToFront(await Session.pageFor(session, Some(tab)))
       )
+      Tabs.used(tab)
     | None => ()
     }
 
@@ -473,7 +326,6 @@ let call = async (name, a) =>
     }
 
     if waitSeconds == 0 {
-      Lanes.touch(lane)
       text(how)
     } else {
       let waited = switch (until, tab) {
@@ -481,52 +333,49 @@ let call = async (name, a) =>
       | (Models.Unblocked, Some(tab)) =>
         Some(
           await Session.use(async session => {
-            let page = await Session.pageFor(session, lane, Some(tab))
+            let page = await Session.pageFor(session, Some(tab))
             await Handoff.waitUntilUnblocked(page, ~timeoutS=waitSeconds)
           }),
         )
       | (Models.Closed, _) => Some(await Handoff.waitForDismissal(presenter, waitSeconds))
       }
-      Lanes.touch(lane)
+      Tabs.touch()
       text(`${how} -- ${waited->Option.getOr("")}`)
     }
 
   | "hideBrowser" =>
-    let lane = a->string("lane")
     // Sweeps before counting, so the tab count below is what Chrome really has
     // and not what the db last heard: a tab the human closed during the handoff
     // would otherwise be reported back as still open.
-    await housekeep(~lane)
-    Lanes.touch(lane)
-    let gone = Lanes.releaseScreen(lane)
+    await housekeep()
+    let gone = Tabs.releaseScreen(Tabs.session())
     if gone {
       Present.select().dismiss()
     }
 
     let screen = gone
       ? "dismissed"
-      : `still shown: ${Lanes.screenClaims()->Array.length->Int.toString} other claim(s)`
+      : `still shown: ${Tabs.screenClaims()->Array.length->Int.toString} other claim(s)`
 
     // Callers have reached for this one meaning "I am finished with the pages"
     // and then walked away leaving the tabs open, because "hideBrowser" reads
-    // like the browser going away. It only ever took the *window* away; the lane
-    // and its tabs outlive it, and the only thing that ever closed them was a ttl
-    // sweep some minutes later. So when there is anything left open, the return
-    // says so and names the tools that do close it, rather than answering
-    // "dismissed" to a question the caller did not ask.
-    let open_ = Lanes.tabsOf(lane)->Array.length
+    // like the browser going away. It only ever took the *window* away. So when
+    // there is anything left open, the return says so and names the tools that
+    // do close it, rather than answering "dismissed" to a question the caller
+    // did not ask.
+    let open_ = Tabs.tabsOf()->Array.length
     text(
       open_ == 0
         ? screen
-        : `${screen} -- ${open_->Int.toString} tab(s) still open in this lane; this only ` ++
-          "released the screen. If you meant to close the pages, use closeTabs, " ++
-          "or destroyLane when you are done with the lane entirely.",
+        : `${screen} -- ${open_->Int.toString} tab(s) still open in this session; this only ` ++
+          "released the screen. If you meant to close the pages, use closeTabs; " ++
+          "tabs you leave alone are collected once they sit idle.",
     )
 
   | "browserStatus" =>
     let presenter = Present.select()
     let up = await Browser.isUp()
-    let (openTabs, orphaned) = await Lanes.counts()
+    let (openTabs, unowned_) = await Tabs.counts()
     json(
       JSON.Encode.object(
         Dict.fromArray([
@@ -556,14 +405,14 @@ let call = async (name, a) =>
           // that lies in the only case where anybody reads it (ticket 086).
           // `Present.vncState` probes the endpoint the way a viewer would.
           ("vnc", JSON.Encode.string(await Present.vncState())),
-          // The only number that reveals a lane you do not own. Without it
+          // The only number that reveals a tab nobody is using. Without it
           // nothing in this tool can show tabs piling up, since every listing is
           // scoped to the caller. A count, deliberately: ids and owners would be
-          // a listing, and a lane's tabs are nobody else's business.
+          // a listing, and a session's tabs are nobody else's business.
           (
             "tabs",
             JSON.Encode.string(
-              `${openTabs->Int.toString} open, ${orphaned->Int.toString} orphan`,
+              `${openTabs->Int.toString} open, ${unowned_->Int.toString} unowned`,
             ),
           ),
           // The one thing a tab count cannot show: a tab that is holding every
@@ -574,17 +423,17 @@ let call = async (name, a) =>
             "wedged",
             JSON.Encode.string(up ? await Targets.stuckSummary() : "unknown"),
           ),
-          // Why the lane a caller held is gone, when a reaper took it. Read
-          // without consuming: `browserStatus` is a diagnostic and may be
-          // asked twice, while the one *delivery* is the LANE_NOT_FOUND that
-          // surprised somebody (ticket 076).
+          // Why the browser a caller was using is gone, when a reaper took it.
+          // Read without consuming: `browserStatus` is a diagnostic and may be
+          // asked twice, while the one *delivery* is the error that surprised
+          // somebody (ticket 076).
           (
             "lastIdleStop",
             JSON.Encode.string(Reaper.peekNote()->Option.getOr("none")),
           ),
           (
             "screenClaims",
-            JSON.Encode.string(Lanes.screenClaims()->Array.length->Int.toString),
+            JSON.Encode.string(Tabs.screenClaims()->Array.length->Int.toString),
           ),
         ]),
       ),
@@ -613,13 +462,14 @@ server->Mcp.setRequestHandler(Mcp.callToolRequest, async req =>
   switch await call(req["params"]["name"], args(req)) {
   | result => result
   | exception Errors.Passenger({code, message, detail}) =>
-    // The one place the reaper's note is *delivered*. A lane that vanished
+    // The one place the reaper's note is *delivered*. A tab that vanished
     // because the browser was stopped for idleness is the surprise the note
-    // exists to explain, and this is the error that surprise arrives as.
-    // Taken, not read: one delivery is one delivery, so a second caller whose
-    // lane died the same death gets the bare error (ticket 076, as amended).
+    // exists to explain, and the refusal of that handle is the error that
+    // surprise arrives as. Taken, not read: one delivery is one delivery, so a
+    // second caller whose tab died the same death gets the bare error (ticket
+    // 076, as amended).
     let detail = switch code {
-    | LaneNotFound =>
+    | TabNotFound =>
       switch Reaper.takeNote() {
       | Some(note) => Some(detail->Option.getOr("") ++ " -- " ++ note)
       | None => detail

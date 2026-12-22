@@ -2,7 +2,7 @@
 name: using-passenger
 description: |
   Use when reading or driving a web page through the passenger MCP server:
-  `openLane`, `script`, `showBrowser`, `listTabs`, `closeTabs`. Reaches pages
+  `script`, `showBrowser`, `listTabs`, `closeTabs`. Reaches pages
   through a real logged-in Chrome, so use it when a page needs a login, sits
   behind anti-bot protection, or renders its content with JavaScript. Triggers
   include: "read this page", "log in and get X", "this site blocks me", "the
@@ -32,7 +32,7 @@ check once a page is in front of you. Mechanics live in `references/`.
 | Get text, markdown, or the page's own JSON | `references/reading-a-page.md` |
 | Page whose content is photographs, menus, charts | `references/pictures.md` |
 | Write the JavaScript: scope, traps, what can cross back | `references/writing-scripts.md` |
-| Tabs piling up, wedged browser, shared screen, `orphan` | `references/tabs-and-lanes.md` |
+| Kept tabs, wedged browser, shared screen, human-opened tabs | `references/tabs.md` |
 
 Recipes those files run — `markdown.js`, `unstrip-asides.js`, `pictures.js` —
 are in `scripts/`. Per-argument meaning is in the tool schemas and is not
@@ -48,33 +48,30 @@ tools see. This works in both directions:
   downloaded image never has to cross back as JSON.
 - Put a file *into* a page: `setInputFiles` takes a path on this same disk.
 
-## Open a lane first
+## Tabs are automatic
 
-```
-lane = openLane()
-```
+There is no setup call: `script` is the door. One Chrome is shared by every
+agent on the machine, and this session owns the tabs it opens — no other
+session can see, list, or close them, and you cannot see theirs.
 
-Every tab-touching tool takes it. A lane owns the tabs opened in it: no other
-caller can see, list, or close them, and nothing you do reaches theirs.
+**With no `tab`, a `script` is one-shot**: it opens a fresh page, runs, and
+the page is closed when the call returns. The reply carries no `tab`. Two cases
+keep the page and return its id:
 
-This matters because one Chrome is shared by every agent on the machine,
-including your own subagents. The tab-closing verb previously took no argument
-and closed everything but one blank tab, whoever was driving it.
+- `keep: true` — you mean to come back to the page;
+- the call ended `blocked` — that page is the one the human needs.
 
-**A lane collects itself after 30 minutes with no calls**, closing its tabs.
-Every call naming the lane restarts that clock. Work in progress is therefore
-safe; a wait you start and then leave is not. Before asking a human for
-something slow, declare how long you will wait:
+To continue on a page across calls, pass the `tab` id back:
 
-```
-setTtl(lane, 120)                     # minutes
-showBrowser(lane, ttlMinutes: 120)    # or declare it as you ask
+```js
+let r = script(source: "...", keep: true)   // reply carries tab
+script(tab: r.tab, source: "...")           // same page
 ```
 
-Call `destroyLane(lane)` when finished rather than leaving tabs parked until
-the clock reaches them. **A lane that expired returns `LANE_NOT_FOUND` with its
-tabs already closed. Nothing is recoverable and retrying will not help** — open
-a new lane and start again.
+`listTabs()` lists the kept tabs of this session. **Kept tabs collect
+themselves after 15 minutes with no call naming them**; `closeTabs([tab, ...])`
+closes one sooner. A tab shown to a human through `showBrowser` is pinned while
+the viewer is up.
 
 ## One door: `script`
 
@@ -82,16 +79,18 @@ There is no `fetch` tool. `script` is the entire surface onto a page: it
 navigates, drives, and returns what you tell it to.
 
 ```js
-script(lane, source: """
+script(source: """
     await Page.goto("https://example.com");
     return await Page.innerText("body");
 """)
 ```
 
 The source is plain JavaScript and `Page` is Playwright's own `Page` — the API
-you already know, not a binding of it. Omit `tab` for a fresh one; pass a tab
-id from an earlier reply to continue on it. Navigation, interaction, and
-reading are one call, so a page you know how to handle costs one round trip.
+you already know, not a binding of it. With no `tab` the call is one-shot: a
+fresh page, closed when it returns (the reply carries no `tab`). Pass
+`keep: true` to keep it and get its `tab` back, or pass a tab id from an earlier
+reply to continue on that page. Navigation, interaction, and reading are one
+call, so a page you know how to handle costs one round trip.
 
 Two rules account for nearly every first-try failure:
 
@@ -194,7 +193,7 @@ Check for — examples, not a checklist:
 verdict.**
 
 ```
-showBrowser(lane, tab, waitSeconds, notifyHuman, until)
+showBrowser(tab, waitSeconds, notifyHuman, until)
 ```
 
 Tell the user what is in the way. `notifyHuman` is for when they are not
@@ -256,9 +255,9 @@ are not invisible.** They have no cursor path and no keystroke timing, which is
 exactly what behavioural anti-bot systems score. Driving spends the reputation
 of a session whose entire value is that it has never done anything unusual.
 
-**That reputation is a shared budget.** Sites meter per account, not per lane
-and not per session, so a brand-new lane on its first page of the day can be
-thrown out on its first click because something else spent the allowance hours
+**That reputation is a shared budget.** Sites meter per account, not per tab
+and not per session, so a fresh tab on its first page of the day can be thrown
+out on its first click because something else spent the allowance hours
 earlier. The throttle rarely announces itself: one expansion too many and the
 tab is navigated away, after which selectors match nothing and the page reads
 exactly like an item nobody ever replied to. **An empty result after a burst of
@@ -272,31 +271,27 @@ Therefore:
 - Navigate by hand where you can, drive only where you must, and prefer one
   `script` that ends where you need to be over five that walk there.
 
-## Close what you opened
+## Tabs clean up after themselves
 
 ```
-closeTabs(lane, [tab, ...])    the ones you name
-closeAllTabs(lane)             every tab in your lane; the lane survives
-destroyLane(lane)              the tabs, then the lane itself
+closeTabs([tab, ...])    the ones you name
 ```
 
-**A `script` with no `tab` opens a fresh one on every call**, so twenty pages
-driven one call each leave twenty tabs in a browser meant to stay warm for
-weeks. Pass the `tab` back when working through a list and close what you are
-done with. The TTL is a backstop for calls you never got to make, not the plan.
+**A `script` with no `tab` opens a fresh page and closes it on return** unless
+`keep: true` or the call ended `blocked`. A kept tab is collected after 15
+minutes idle; `closeTabs` closes one sooner.
 
-`references/tabs-and-lanes.md` has the rest: the shared screen, the `orphan`
-drawer a human's tabs land in, and why a tab wedged in another lane still costs
-you.
+`references/tabs.md` has the rest: the shared screen, tabs a human opens, and
+why a tab wedged in another session still costs you.
 
-**Open it when:** tabs are piling up, a call returns `wedged` or
-`LANE_NOT_FOUND`, or you need to hand the screen to a human without stepping on
-another caller's tabs.
+**Open it when:** a call returns `wedged`, you need to hand the screen to a
+human without stepping on another session's tab, or you are deciding whether a
+page is worth keeping.
 
 ## The tool remembers nothing about a site
 
-Your lane and its tabs are the only state kept between calls. You can read all
-of it back with `listTabs`, and it is gone when the browser restarts.
+Your kept tabs are the only state kept between calls. You can read them back
+with `listTabs`, and they are gone when the browser restarts.
 
 Nothing else is remembered. The tool will not learn that this site walls the
 third request, that this listing needs its own selector, or that this domain

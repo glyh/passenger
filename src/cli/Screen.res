@@ -3,8 +3,8 @@
 // `stop` was the whole CLI after ticket 057, on the rule that a destructive
 // thing a person should own does not get an agent tool. These are the other
 // side of that rule, and the reason they were missing rather than declined:
-// every way to put the browser on screen ran through `showBrowser`, which needs
-// a lane, and a person sitting at their own machine does not have one. So
+// every way to put the browser on screen ran through `showBrowser`, which used
+// to need a session, and a person sitting at their own machine does not have one. So
 // looking at the browser required either an agent willing to ask on their
 // behalf or a hand-run `chromium --app=...` against a URL they had to work out.
 //
@@ -18,10 +18,10 @@
 
 /// Put the browser on screen for the person at this terminal.
 ///
-/// Claims under the reserved `human` lane rather than presenting bare. The
-/// screen is refcounted (ticket 040), so a presenter with no claim behind it is
-/// dismissed by whichever agent calls `hideBrowser` next -- which, for someone
-/// halfway through a login, is the window vanishing for no reason they can see.
+/// Claims as the human rather than presenting bare. The screen is refcounted
+/// (ticket 040), so a presenter with no claim behind it is dismissed by whichever
+/// agent calls `hideBrowser` next -- which, for someone halfway through a login,
+/// is the window vanishing for no reason they can see.
 ///
 /// The claim is dropped again if the viewer never opened. A claim standing for a
 /// window that does not exist is worse than none: it is what would then refuse
@@ -33,16 +33,16 @@ let show = async () => {
     (await Browser.start())->ignore
   }
 
-  let _ = await Lanes.sweep()
+  let _ = await Tabs.sweep()
   let presenter = Present.select()
   Present.dropStaleHumanClaim(presenter)
-  Lanes.claimScreen(Lanes.human)
+  Tabs.claimHuman()
   switch await presenter.present() {
   | how =>
     Console.log(how)
     0
   | exception Errors.Passenger({code, message, detail}) =>
-    Lanes.releaseScreen(Lanes.human)->ignore
+    Tabs.releaseScreen(Tabs.human)->ignore
     Console.error(Errors.rendered(code, message, detail))
     1
   }
@@ -50,12 +50,12 @@ let show = async () => {
 
 /// What is being interrupted, before it is interrupted.
 ///
-/// Said in the same shape as `Stop.refusal` and for the same reason: a lane
+/// Said in the same shape as `Stop.refusal` and for the same reason: a session
 /// holding the screen means an agent asked a person for help and may still be
 /// waiting on them. Taking the window away mid-captcha loses whatever they had
 /// typed and leaves the agent blocked on a wait nothing will end.
 let refusal = claims =>
-  `the browser is on screen for ${claims->Array.length->Int.toString} lane(s): ` ++
+  `the browser is on screen for ${claims->Array.length->Int.toString} claimant(s): ` ++
   claims->Array.join(", ") ++
   " -- somebody may be mid-handoff\n" ++
   "`passenger hide --force` takes it down anyway"
@@ -64,12 +64,12 @@ let refusal = claims =>
 ///
 /// Without `--force` this releases only the human's own claim, and the window
 /// goes away only if that was the last one -- exactly what `hideBrowser` does
-/// for a lane. With it, every claim goes.
+/// for a session. With it, every claim goes.
 let hide = async (~force) => {
-  let _ = await Lanes.sweep()
+  let _ = await Tabs.sweep()
   let presenter = Present.select()
   Present.dropStaleHumanClaim(presenter)
-  let others = Lanes.screenClaims()->Array.filter(lane => lane != Lanes.human)
+  let others = Tabs.screenClaims()->Array.filter(session => session != Tabs.human)
 
   if !force && others->Array.length > 0 {
     Console.error(refusal(others))
@@ -81,7 +81,7 @@ let hide = async (~force) => {
     // said "dismissed", which is the report a person checks against when they
     // are wondering why they cannot see the browser.
     let wasShown = presenter.presented()
-    let gone = force ? Lanes.releaseAllScreens() : Lanes.releaseScreen(Lanes.human)
+    let gone = force ? Tabs.releaseAllScreens() : Tabs.releaseScreen(Tabs.human)
     if gone {
       presenter.dismiss()
     }
@@ -89,7 +89,7 @@ let hide = async (~force) => {
     Console.log(
       switch (gone, presenter.observesPresence, wasShown) {
       | (false, _, _) =>
-        `still shown: ${Lanes.screenClaims()->Array.length->Int.toString} other claim(s)`
+        `still shown: ${Tabs.screenClaims()->Array.length->Int.toString} other claim(s)`
       | (true, true, true) => "dismissed"
       | (true, true, false) => "nothing was on screen; no claims left either"
       // The `web` presenter hands out a URL and never learns whether anybody

@@ -22,15 +22,16 @@
 ///
 /// Both halves are said because they fail differently. A screen claim means a
 /// person is looking at the window right now, quite possibly mid-captcha -- 040
-/// built the refcount so one lane could not take the window from another lane's
-/// human, and this is the same interruption from outside the lanes entirely. Tabs
+/// built the refcount so one session could not take the window from another
+/// session's human, and this is the same interruption from outside any session
+/// entirely. Tabs
 /// are the quieter loss: a solved login with no viewer open looks like nothing at
 /// all and is exactly what the warm session is for.
 let refusal = (claims, occupied) => {
   let lines = []
   if claims->Array.length > 0 {
     lines->Array.push(
-      `the browser is on screen for ${claims->Array.length->Int.toString} lane(s): ` ++
+      `the browser is on screen for ${claims->Array.length->Int.toString} claimant(s): ` ++
       claims->Array.join(", ") ++
       " -- somebody may be mid-handoff",
     )
@@ -39,9 +40,9 @@ let refusal = (claims, occupied) => {
   if occupied->Array.length > 0 {
     let total = occupied->Array.reduce(0, (sum, (_, tabs)) => sum + tabs)
     lines->Array.push(
-      `${total->Int.toString} tab(s) open in ${occupied->Array.length->Int.toString} lane(s): ` ++
+      `${total->Int.toString} tab(s) open in ${occupied->Array.length->Int.toString} session(s): ` ++
       occupied
-      ->Array.map(((lane, tabs)) => `${lane} (${tabs->Int.toString})`)
+      ->Array.map(((who, tabs)) => `${who} (${tabs->Int.toString})`)
       ->Array.join(", "),
     )
   }
@@ -55,7 +56,7 @@ let refusal = (claims, occupied) => {
 /// Stop the browser, or refuse and say what would have been lost. Returns the
 /// exit status.
 let run = async (~force) => {
-  let _ = await Lanes.sweep()
+  let _ = await Tabs.sweep()
 
   // Only a running browser has anything to lose, and only it can be asked.
   // `occupied` reaches Chrome and returns empty when it cannot, but
@@ -67,15 +68,15 @@ let run = async (~force) => {
   // not somebody mid-handoff, and refusing on one is the exact wedge this
   // command exists to clear. See `Present.dropStaleHumanClaim`.
   Present.dropStaleHumanClaim(Present.select())
-  let claims = up ? Lanes.screenClaims() : []
-  let occupied = up ? await Lanes.occupied() : []
+  let claims = up ? Tabs.screenClaims() : []
+  let occupied = up ? await Tabs.occupied() : []
 
   if !force && (claims->Array.length > 0 || occupied->Array.length > 0) {
     Console.error(refusal(claims, occupied))
     1
   } else {
     // A human stopping the browser on purpose is owed no explanation for the
-    // next lane failure, so a reaper's note from an earlier stop goes here.
+    // next tab failure, so a reaper's note from an earlier stop goes here.
     Reaper.forgetNote()
     Console.log((await Browser.stop())->Option.getOr("stopped"))
     0

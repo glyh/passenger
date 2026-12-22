@@ -2,8 +2,8 @@
 id: 079
 title: A forgotten lane cannot be reclaimed by the caller that forgot it
 labels: [wayfinder:grilling]
-status: open
-assignee:
+status: closed
+assignee: lyh (via pi)
 blocked_by: []
 ---
 
@@ -94,3 +94,14 @@ The count fell only by waiting. Nothing in the session could accelerate it.
   measurement above is a case of the right rule being in the wrong place: it is
   written down, it was read, and it did not bind. Any answer resting only on
   prose has already failed once here.
+
+## Answer
+
+Answered by [094](094-session-owns-its-tabs.md): there is no lane token to
+forget. The MCP connection is the scope (one `passenger serve` per client
+process), and the server owns tab lifetime: a `script` with no `tab` is one-shot
+and closes its page on return unless `keep: true` or the call ended `blocked`;
+kept tabs are closed after 15 minutes idle, and a tab shown through
+`showBrowser` is pinned while the screen claim stands. A caller that forgets a
+kept tab pays at most the idle window, and no caller needs a handle to reclaim
+one.

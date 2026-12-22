@@ -73,16 +73,16 @@ let attach = async () =>
   | exception Timeout =>
     let stuck = await Targets.unstick()
     if stuck->Array.length > 0 {
-      // Lanes partition ownership, not availability: one attach initialises
-      // every open tab, so a tab wedged in any lane hangs every lane, and
-      // freeing it can stop a navigation that another lane is in the middle of.
+      // Ownership is partitioned, not availability: one attach initialises
+      // every open tab, so a tab wedged in any session hangs every session, and
+      // freeing it can stop a navigation another session is in the middle of.
       // Ticket 012 closed on exactly that trade, a year before lanes existed. It
       // cannot be prevented while one profile means one Chrome -- so it is said
-      // out loud instead, and a lane whose call died learns why.
+      // out loud instead, and a session whose call died learns why.
       //
       // stderr, not stdout: this process speaks JSON-RPC on stdout and a stray
       // line there is a protocol error, not a log.
-      Console.error(`   freed a wedged tab in ${Lanes.lanesOf(stuck)}`)
+      Console.error(`   freed a wedged tab in ${Tabs.ownersOf(stuck)}`)
     }
 
     switch await connect() {
@@ -99,7 +99,7 @@ let attach = async () =>
           // session this whole tool exists to keep (ticket 042).
           detail: Some(
             stuck->Array.length > 0
-              ? `stuck in ${Lanes.lanesOf(stuck)}: ` ++
+              ? `stuck in ${Tabs.ownersOf(stuck)}: ` ++
                 stuck->Array.map(p => p.Models.url)->Array.join(", ")
               : "every tab answered its renderer probe and every one of them " ++
                 "holds a document, so neither wedge this knows how to free is " ++
@@ -160,45 +160,37 @@ let targetId = async (session, page) => {
   ->Option.getOr("")
 }
 
-let blankUrls = ["about:blank", "chrome://newtab/"]
-
-/// A tab in this lane -- a blank one it already owns, or a new one.
+/// A fresh tab, owned by this session.
 ///
-/// Reuse is lane-scoped, and that is the whole point. It used to search every
-/// open tab for an `about:blank`, so one caller's call could be handed the blank
-/// tab another caller had opened a moment ago and not yet navigated: two
-/// callers, one tab, and neither aware of the other.
-let page = async (session, lane, ~reuse=true) => {
-  let mine = reuse ? Lanes.tabsOf(lane) : []
-  let blanks = session.context->Pw.pages->Array.filter(p => blankUrls->Array.includes(Pw.url(p)))
-  let found = await blanks->Poll.find(async blank =>
-    mine->Array.includes(await targetId(session, blank))
-  )
-
-  switch found {
-  | Some(existing) => existing
-  | None =>
-    let opened = await session.context->Pw.newPage
-    Lanes.adopt(await targetId(session, opened), lane)
-    opened
-  }
+/// Every `script` with no `tab` gets its own page. It used to reuse an
+/// `about:blank` it already owned, which saved a page creation and handed two
+/// concurrent callers of one session the same blank tab if their calls
+/// overlapped -- the collision session-scoped reuse was written to prevent. With a
+/// one-shot page closed on return (ticket 094) the cost of a fresh one is one
+/// page load, and no caller can ever be given a tab another is driving.
+let newPage = async session => {
+  let opened = await session.context->Pw.newPage
+  Tabs.adopt(await targetId(session, opened))
+  opened
 }
 
-/// The tab a call named, if this lane owns it, else a blank one.
+/// The tab a call named, if this session may drive it, else a fresh one.
 ///
-/// Ownership is checked before the browser is: a tab belonging to another lane
-/// and a tab that never existed have to be the same answer, or the refusal
-/// itself tells the caller that somebody else is holding it.
-let pageFor = async (session, lane, tab) =>
+/// Ownership is checked before the browser is: a tab belonging to another
+/// session and a tab that never existed have to be the same answer, or the
+/// refusal itself tells the caller that somebody else is holding something. An
+/// unowned tab -- one a human opened during a handoff -- is driveable by whoever
+/// knows its id, the junk drawer `orphan` used to be.
+let pageFor = async (session, tab) =>
   switch tab {
-  | None => await page(session, lane)
+  | None => await newPage(session)
   | Some(tab) =>
-    let ownedHere = switch Lanes.owner(tab) {
-    | Some(owner) => owner == lane
+    let ownedHere = switch Tabs.owner(tab) {
+    | Some(owner) => owner == Tabs.session() || owner == Tabs.unowned
     | None => false
     }
     if !ownedHere {
-      throw(Errors.tabNotFound(~tab, ~lane, ~openTabs=Lanes.tabsOf(lane)))
+      throw(Errors.tabNotFound(~tab, ~openTabs=Tabs.tabsOf()))
     }
 
     let found =
@@ -210,22 +202,10 @@ let pageFor = async (session, lane, tab) =>
     // Closed, or from a browser that has restarted since. Either way the caller
     // is holding a handle to something gone, and needs to know which of its own
     // tabs there are rather than a bare failure.
-    | None => throw(Errors.tabNotFound(~tab, ~lane, ~openTabs=Lanes.tabsOf(lane)))
+    | None => throw(Errors.tabNotFound(~tab, ~openTabs=Tabs.tabsOf()))
     | Some(page) => page
     }
   }
-
-/// Close this lane's other tabs. Returns how many were closed.
-///
-/// Was `close_other_tabs`, which closed every tab in the browser except one --
-/// the global sweep that made one caller's cleanup another's interrupted call.
-/// It kept a tab back because Chrome exits when it loses its last one; that
-/// invariant now lives in `Lanes.closeTabs`, which every closing path goes
-/// through.
-let closeOthers = async (session, lane, keep) => {
-  let kept = await targetId(session, keep)
-  await Lanes.closeTabs(lane, Lanes.tabsOf(lane)->Array.filter(t => t != kept))
-}
 
 /// Detach only. Closing the browser would kill the daemon and throw away the
 /// session we went to the trouble of warming up.
@@ -243,7 +223,7 @@ let dispose = async session =>
 /// ReScript has no `using`, so each caller was left to remember -- and the throw
 /// path is exactly the one nobody remembers.
 ///
-/// Measured before this existed: five `script` calls naming a tab the lane does
+/// Measured before this existed: five `script` calls naming a tab the session does
 /// not own took the connection count to Chrome from 3 to 10. `pageFor` refuses
 /// with TAB_NOT_FOUND, the refusal travels past the `dispose` at the bottom of
 /// the caller, and the attach stays open forever. Every wrong tab id leaked one.

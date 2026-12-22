@@ -183,8 +183,8 @@ Where to look, cheapest first:
        gh search code '__INITIAL_STATE__ <site>' --limit 50
        gh api -X GET search/code -f q='"x-s-common" repo-language:python'
 
-   A browser round-trip to `github.com/search` costs a lane, a render, and a
-   page of markup to strip before the paths are readable — and GitHub's code
+   A browser round-trip to `github.com/search` costs a render and a page of
+   markup to strip before the paths are readable — and GitHub's code
    search UI is one of the pages that decides a real Chrome driven by an agent
    is worth a challenge. `gh` is an authenticated API client, so it returns
    repository, path and matched line as text, and it does not rate-limit the
@@ -285,7 +285,7 @@ produced by hitting them, not by imagining them:
 | **Large items with no content** | an 11 KB response holds only id and title; address and rating are absent. **Do not pick a data source by size** — look at the keys first |
 | **Empty recall without an error** | the keyword appears zero times in the results; the same query returns different result sets twice |
 | **Throttling without an error** | navigates the tab away, or returns a page whose tone is off — reads like "there was never anything here" |
-| **How quota accrues** | Per endpoint? Per account? Does it reset across sessions and lanes? **Can you switch endpoints and continue after hitting it?** |
+| **How quota accrues** | Per endpoint? Per account? Does it reset across sessions and tabs? **Can you switch endpoints and continue after hitting it?** |
 
 ### Every silent failure needs a cheap self-check attached
 
@@ -785,7 +785,7 @@ during evaluation.)
   Without it, a local network outage leaves agents spinning for half an hour
   apiece and producing nothing.
 - **On sites whose quota accrues per account, sequential runs contaminate too.**
-  (This is where section 2's last row gets used.) A brand-new lane, the day's
+  (This is where section 2's last row gets used.) A fresh session, the day's
   first item, thrown out on its first driving action because another agent
   exhausted the allowance hours earlier — and it looks like "this item never had
   content". Put quota-heavy tasks first or on separate days. **When reading

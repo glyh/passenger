@@ -32,7 +32,7 @@ let scriptPath = "<script>"
 /// trimmed copy of it. It was `String.trim` on both ends until ticket 093, and a
 /// caller writing a template literal indents it:
 ///
-///     await script({lane, source: `
+///     await script({source: `
 ///       const rows = await Page.$$('.athing');
 ///       throw new Error('nope');
 ///     `})
@@ -233,7 +233,7 @@ let require = createRequire(%raw(`import.meta.url`))
 ///   variable rather than colliding with one of these. The recipes in the skill
 ///   spell exactly that line.
 ///
-///   **The five own properties are per call, so nothing races.** Two lanes
+///   **The five own properties are per call, so nothing races.** Two sessions
 ///   calling `script` at once get a context object each and neither `Page` is
 ///   visible to the other. Setting them on the real global would be simpler and
 ///   is wrong for that reason.

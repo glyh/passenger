@@ -188,7 +188,7 @@ type backend = {
   /// Async where the C# interface was synchronous, and for one reason: the port
   /// a session advertises is claimed by scanning for a free one, and asking
   /// whether a TCP port is taken is asynchronous in this runtime. The third
-  /// signature the runtime changed, after `Lanes.chromeTabs` and `Session`'s
+  /// signature the runtime changed, after `Tabs.chromeTabs` and `Session`'s
   /// attach. What is planned is unchanged.
   plan: array<string> => promise<launchPlan>,
 }

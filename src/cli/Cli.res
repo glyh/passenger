@@ -37,7 +37,7 @@ let commands = [
   },
   {
     name: "show",
-    summary: "put the browser on screen for you, not for a lane",
+    summary: "put the browser on screen for you, not for an agent's session",
     options: [],
   },
   {
@@ -46,7 +46,7 @@ let commands = [
     options: [
       {
         name: "force",
-        description: "hide even while a lane holds the screen",
+        description: "hide even while a session holds the screen",
       },
     ],
   },
@@ -56,7 +56,7 @@ let commands = [
     options: [
       {
         name: "force",
-        description: "stop even while a lane holds tabs or the screen",
+        description: "stop even while a session holds tabs or the screen",
       },
     ],
   },

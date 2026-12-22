@@ -30,11 +30,11 @@ let tickMs = 60_000
 /// The order is deliberate. The liveness check comes first, so a browser
 /// somebody already stopped costs one HTTP request and ends this process
 /// rather than a decision made about a corpse. The sweep comes next, because
-/// a lane collected on this tick is a lane that no longer holds a tab, and
-/// the reap should see the registry as a call would have left it -- without
-/// this, `openLane`'s promise that a lane "collects itself after 30 minutes"
-/// was kept only by the next call, and with no next call there was none.
-/// The stale claim goes last before the facts for the same reason it is
+/// a tab or dead claim collected on this tick changes whether anything still
+/// holds the browser, and the reap should see the registry as a call would have
+/// left it -- without this, a kept tab's idle window or a dead session's screen
+/// claim was noticed only by the next call, and with no next call there was
+/// none. The stale claim goes last before the facts for the same reason it is
 /// dropped in `stop`: a `show` window closed by hand leaves a claim that
 /// would otherwise hold the reap off forever.
 let tick = async blindSince =>
@@ -45,17 +45,17 @@ let tick = async blindSince =>
     await Reaper.sweepPresentation()
     Present.dropStaleHumanClaim(Present.select())
 
-    let occupied = switch await Lanes.occupiedKnown() {
-    | Some(lanes) => Reaper.Known(lanes)
+    let occupied = switch await Tabs.occupiedKnown() {
+    | Some(sessions) => Reaper.Known(sessions)
     | None => Reaper.Unknown
     }
-    let now = Lanes.now()
-    let newest = Lanes.newestTouch()
+    let now = Tabs.now()
+    let newest = Tabs.newestTouch()
     let verdict = Reaper.decide(
       ~now,
       ~newest,
       ~idleStopS=Config.idleStopS.contents,
-      ~claims=Lanes.screenClaims(),
+      ~claims=Tabs.screenClaims(),
       ~occupied,
       ~blindSince,
     )

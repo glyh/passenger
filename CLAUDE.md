@@ -45,9 +45,9 @@ Some checks need a browser, a real noVNC, or a human, so they are not tests. The
 `live/`, they are **ReScript like everything else**, and each says at the top what it needs
 and why it cannot be a test:
 
-    node live/LiveDoor.res.mjs      # the ten tools over stdio, needs Chrome on 9222
-    node live/LiveSession.res.mjs   # attaching, lane-scoped tabs, what handles serialise to
-    node live/LiveTargets.res.mjs   # Targets and the live lane seam
+    node live/LiveDoor.res.mjs      # the six tools over stdio, needs Chrome on 9222
+    node live/LiveSession.res.mjs   # attaching, session-scoped tabs, what handles serialise to
+    node live/LiveTargets.res.mjs   # Targets and the live tab seam
     node live/LiveWebserve.res.mjs  # the viewer server's routes, needs a real noVNC
     node live/LiveHandoff.res.mjs   # the whole handoff path, opening no window
 
@@ -81,7 +81,7 @@ no reference -- the directories are for a reader, and the compiler does not care
       Service.res    the one script orchestration
       Session.res    attaching Playwright, and the rescue when a tab wedges it
       Browser.res    Chrome daemon lifecycle
-      Lanes.res      which lane owns which tab, and when its time is up
+      Tabs.res       which session owns which tab, and when its time is up
       Targets.res    Chrome's targets over CDP, going around Playwright
       Probe.res      measuring a live page into a probe record
       Geometry.res   at what density the nested browser renders
@@ -94,8 +94,8 @@ no reference -- the directories are for a reader, and the compiler does not care
       Cli.res        argument parsing, on `node:util.parseArgs`
       Entry.res      the entry point: the re-exec flags, dispatched through dynamic
                      import so the watchdog's graph stays free of Playwright
-      Main.res       `serve`: the ten tools, and the MCP server behind them
-      Screen.res     `show`/`hide`: the window, claimed under the `human` lane
+      Main.res       `serve`: the six tools, and the MCP server behind them
+      Screen.res     `show`/`hide`: the window, claimed as the human
       Stop.res       `stop`: the destructive one, and the refusal guarding it
 
     src/runtime/   other people's APIs, bound thinly. Nothing here is Passenger's.
@@ -107,7 +107,7 @@ no reference -- the directories are for a reader, and the compiler does not care
 **Never open a session by hand.** `Session.use` is `await using` from the C#
 side, which ReScript has no keyword for: it attaches, runs the body, and detaches
 on every exit including a throw. Before it existed, a `script` naming a tab the
-lane did not own leaked the attach -- `pageFor` refused, the refusal travelled
+session did not own leaked the attach -- `pageFor` refused, the refusal travelled
 past the `dispose` at the bottom, and the connection stayed open. Measured at
 3 -> 10 connections to Chrome over five failed calls.
 
@@ -180,9 +180,11 @@ cleanup.
   comment there says why the C# rule that did was an inheritance rather than a fact about this
   runtime: Playwright's JavaScript client ships `toJSON`, so a returned handle is 64 bytes
   that name themselves, and a rule that guessed at one would sooner refuse a site's own JSON.
-- **A lane owns its tabs.** One Chrome is shared by every agent on the machine; `openLane` is
-  required rather than defaulted, because a caller isolated by accident cannot tell which lane
-  it is in.
+- **A session owns its tabs, and the server owns their lifetime.** Each MCP connection is one
+  `passenger serve` process, so it is the scope: a tab belongs to the session that opened it (or
+  to nobody), and no other session can see, list or close it. A `script` with no `tab` is
+  one-shot unless `keep: true` or the call ended `blocked`; kept tabs idle out after 15 minutes,
+  and a tab a human is shown is pinned while the screen claim stands.
 - **Operating knowledge lives in `skills/using-passenger/`,** not in tool docstrings. The
   docstrings carry the call contract and stop there; the skill carries what `blocked` does not
   catch, how to recognise a wall this side cannot name, and that a read is only the first

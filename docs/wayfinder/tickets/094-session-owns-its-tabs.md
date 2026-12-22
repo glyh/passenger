@@ -2,7 +2,7 @@
 id: 094
 title: A session owns its tabs, and one-shot scripts close their page
 labels: [wayfinder:task]
-status: open
+status: closed
 assignee: lyh (via pi)
 blocked_by: []
 ---
@@ -144,3 +144,36 @@ collected.
 - This answers 079 and 080; 040's lane model is superseded, not refuted —
   what it was protecting (one caller cannot close another's tabs) survives
   as the ownership check above.
+
+## Answer
+
+Built. Six tools remain (`script`, `listTabs`, `closeTabs`, `showBrowser`,
+`hideBrowser`, `browserStatus`); `openLane`, `setTtl`, `destroyLane`,
+`closeAllTabs` and every `lane` argument are deleted.
+
+- **Registry.** `src/shell/Lanes.res` → `src/shell/Tabs.res`, backed by
+  `tabs.db`. `tabs(tab, owner, last_used)` with `owner` the server process's
+  session id or `unowned`; `sessions(id, pid, touched_at)` for claim liveness
+  and the browser idle clock; `screen_claims(session, pinned)` for the
+  refcounted screen and the tab it pins.
+- **One-shot.** `Service.run` takes `keep` and, when no `tab` was named, closes
+  its page on return unless `keep` or the outcome is `blocked`; `scriptOutcome`
+  carries `tab: option<string>` and the reply omits it when the page is gone.
+  `Session.pageFor` opens a fresh page for `None` and admits only this session's
+  tabs or an unowned one.
+- **Idle sweep.** `Tabs.idleS = 900`; `Tabs.sweep` reconciles, drops dead
+  sessions' claims (pid checked via `process.kill(pid, 0)`, behind a test seam),
+  then closes tabs idle past the window. A tab named in any claim's `pinned`
+  column, and every unowned tab while a claim stands, are held back. `Reaper`'s
+  presentation half and the watchdog's minute tick both run it. The keeper rule
+  survives: the browser's last page is handed to `unowned`, never closed.
+- **Wiring.** `Main.housekeep` sweeps and touches the session; `browserStatus`
+  reports `N open, M unowned`; `stop` and the browser reap read
+  `Tabs.occupied`/`Tabs.newestTouch`. `Errors` drops `LaneNotFound` and
+  `tabNotFound` loses its lane; the reaper's note is now delivered on
+  `TabNotFound`.
+
+Verified: `npm test` 175/175, including 28 `test/Tabs_test.res` cases (ownership,
+idle rule, uses-reset, pin, unowned-during-claim, dead-claim drop, keeper,
+reconcile, close, occupied, counts); `npm run build` exits 0. The live checks
+were updated to the new door but not run against a real browser here.

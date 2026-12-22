@@ -1,6 +1,6 @@
-// The ten tools, driven over stdio the way a client drives them.
+// The six tools, driven over stdio the way a client drives them.
 //
-// Not a test: it opens a real lane against the shared browser, navigates the
+// Not a test: it opens real tabs against the shared browser, navigates the
 // public web, and provokes each of the three script failures. What it proves
 // that a unit test cannot is that the transport, the schemas and the reply shape
 // all agree with each other.
@@ -33,11 +33,11 @@ let main = async () => {
     "tools: " ++ (await client->Mcp.listTools)["tools"]->Array.map(t => t["name"])->Array.join(", "),
   )
 
-  let lane = (await call("openLane", Dict.make()))->Option.getOr("")
+  // No lane to open: keep the first page so the sequence has a tab to continue.
   let ran = await call(
     "script",
     {
-      "lane": lane,
+      "keep": true,
       "source": `await Page.goto('https://www.chinanews.com.cn/');
 return { title: await Page.title(), emoji: '😀 腾冲',
          n: await Page.evaluate(() => document.querySelectorAll('a').length) };`,
@@ -50,13 +50,19 @@ return { title: await Page.title(), emoji: '😀 腾冲',
     ->Option.flatMap(v => v->JSON.Decode.string)
     ->Option.getOr("")
 
+  // A one-shot call opens its page and closes it on return, so no tab comes back.
+  let _ = await call(
+    "script",
+    {"source": "await Page.goto('https://example.com/'); return Page.title();"},
+  )
+
   // The same tab again, which is what continuing a sequence looks like.
-  let _ = await call("script", {"lane": lane, "tab": tab, "source": "return Page.url();", "checkWall": false})
+  let _ = await call("script", {"tab": tab, "source": "return Page.url();", "checkWall": false})
 
   // The three failures, each naming which one it was.
-  let _ = await call("script", {"lane": lane, "tab": tab, "source": "const a = 1;\nthrow new Error('deliberate, line 2');"})
-  let _ = await call("script", {"lane": lane, "tab": tab, "source": "var x = 1;\nvar y = (;"})
-  let _ = await call("script", {"lane": lane, "tab": tab, "source": "return Page.locator('body');"})
+  let _ = await call("script", {"tab": tab, "source": "const a = 1;\nthrow new Error('deliberate, line 2');"})
+  let _ = await call("script", {"tab": tab, "source": "var x = 1;\nvar y = (;"})
+  let _ = await call("script", {"tab": tab, "source": "return Page.locator('body');"})
 
   // What ticket 074 opened up, over the wire rather than in a unit test: node's
   // own globals are in scope, `require` reaches a module, and the renamed
@@ -64,7 +70,6 @@ return { title: await Page.title(), emoji: '😀 腾冲',
   let _ = await call(
     "script",
     {
-      "lane": lane,
       "tab": tab,
       "source": "return [typeof fetch, typeof process, require('node:os').platform()].join();",
       "checkWall": false,
@@ -72,19 +77,14 @@ return { title: await Page.title(), emoji: '😀 腾冲',
     },
   )
 
-  let _ = await call("listTabs", {"lane": lane})
-  let _ = await call("script", {"lane": lane, "source": "return 'a second tab';", "checkWall": false})
-  let _ = await call("listTabs", {"lane": lane})
+  let _ = await call("listTabs", Dict.make())
+  let _ = await call("script", {"source": "return 'a second kept tab';", "keep": true, "checkWall": false})
+  let _ = await call("listTabs", Dict.make())
 
-  // A lane may not touch another lane's tab, and cannot tell that from absent.
-  let other = (await call("openLane", Dict.make()))->Option.getOr("")
-  let _ = await call("script", {"lane": other, "tab": tab, "source": "return 1;"})
-  let _ = await call("destroyLane", {"lane": other})
+  // A tab id nobody handed this session is refused, and cannot tell that from absent.
+  let _ = await call("script", {"tab": "deadbeef", "source": "return 1;"})
 
-  let _ = await call("setTtl", {"lane": lane, "minutes": 5})
-  let _ = await call("closeAllTabs", {"lane": lane})
-  let _ = await call("destroyLane", {"lane": lane})
-  let _ = await call("script", {"lane": lane, "source": "return 1;"})
+  let _ = await call("closeTabs", {"tabs": [tab]})
   let _ = await call("browserStatus", Dict.make())
 
   await client->Mcp.closeClient

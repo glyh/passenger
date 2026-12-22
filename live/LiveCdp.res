@@ -24,7 +24,7 @@
 // exit path, a failing check included, in `Session.use`'s shape.
 //
 // The script door is exercised through `Script.execute`, the real entry: it
-// takes a page and nothing else, so no lane or Service wiring is faked here.
+// takes a page and nothing else, so no Session or Service wiring is faked here.
 
 @module("node:fs") external mkdtempSync: string => string = "mkdtempSync"
 @module("node:fs") external rmSync: (string, {..}) => unit = "rmSync"
@@ -124,7 +124,7 @@ let main = async () => {
   Fs.mkdirp(Config.profileDir())
 
   // `Browser.start`'s argv, plus `--headless=new` -- not `Browser.start`
-  // itself, which would reap stale sessions, reset the lane registry and stand
+  // itself, which would reap stale sessions, reset the tab registry and stand
   // up a sway + wayvnc session this check neither needs nor may disturb.
   let chrome = Proc.detach(
     Config.chromeBin.contents,
@@ -224,7 +224,7 @@ let main = async () => {
       )
     }
 
-    // Independent of the browser: `node:sqlite`, what the lane registry runs on.
+    // Independent of the browser: `node:sqlite`, what the tab registry runs on.
     await check("node:sqlite round-trip", async () => {
       let db = Sqlite.database(":memory:")
       db->Sqlite.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)")

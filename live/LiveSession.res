@@ -1,4 +1,4 @@
-// Attaching, lane-scoped tabs, and what Playwright's handles serialise to.
+// Attaching, session-scoped tabs, and what Playwright's handles serialise to.
 //
 // Not a test: it needs a browser. The handle half is the measurement the
 // decision in `Script.crossable` rests on -- there is no rule refusing them any
@@ -25,22 +25,25 @@ let main = async () => {
   Config.stateDir := mkdtempSync(tmpdir() ++ "/passenger-live-")
   say("isUp", yn(await Targets.isUp()))
 
-  let lane = Lanes.openLane()
-  say("lane", lane)
+  Tabs.me := "live-check"
+  Tabs.touch()
 
   let session = await Session.open_()
   say("pages seen", session.context->Pw.pages->Array.length->Int.toString)
 
-  let page = await Session.page(session, lane)
+  let page = await Session.pageFor(session, None)
   let tab = await Session.targetId(session, page)
-  say("tab", `${tab} | owner: ${Lanes.owner(tab)->Option.getOr("(none)")}`)
+  say("tab", `${tab} | owner: ${Tabs.owner(tab)->Option.getOr("(none)")}`)
 
-  let same = await Session.pageFor(session, lane, Some(tab))
+  let same = await Session.pageFor(session, Some(tab))
   say("pageFor returned the same tab", yn((await Session.targetId(session, same)) == tab))
-  let again = await Session.page(session, lane)
-  say("blank tab reused", yn((await Session.targetId(session, again)) == tab))
+  let again = await Session.pageFor(session, None)
+  say(
+    "a fresh call gets a different tab",
+    yn((await Session.targetId(session, again)) != tab),
+  )
 
-  switch await Session.pageFor(session, lane, Some("deadbeef")) {
+  switch await Session.pageFor(session, Some("deadbeef")) {
   | _ => say("pageFor a foreign tab", "NO ERROR (wrong)")
   | exception Errors.Passenger({code, message, detail}) =>
     say("pageFor a foreign tab", Errors.rendered(code, message, detail))
@@ -64,8 +67,7 @@ let main = async () => {
     )
   })
 
-  say("closeOthers closed", (await Session.closeOthers(session, lane, page))->Int.toString)
-  say("closed on destroy", (await Lanes.closeTabs(lane, Lanes.tabsOf(lane)))->Int.toString)
+  say("closed", (await Tabs.closeTabs([tab]))->Int.toString)
   await Session.dispose(session)
   say("detached; chrome still up", yn(await Targets.isUp()))
 }
