@@ -59,3 +59,53 @@ T.test("something else on the port is not ours", () => {
   // Nothing came back at all: no listener, or a status that was not 200.
   T.ok(!Webserve.isViewerPage(None))
 })
+
+// --- ticket 065: a stale build on the port -------------------------------
+
+T.test("this build's own page is current", () =>
+  // The comparison is against what `serve` actually hands out, so a build's own
+  // server must pass it -- otherwise `ensure` would restart itself forever.
+  T.equal(
+    Webserve.classify(~body=Some(Webserve.page()), ~self=Webserve.page()),
+    Webserve.Current,
+  )
+)
+
+T.test("our mark with a different page is stale, not foreign", () => {
+  // The shape ticket 065 cost: a `--serve-viewer` from a build no longer in the
+  // working tree passed the `pageMark` check and served its own copy of the page.
+  let older = Webserve.page() ++ "\n<!-- an older build -->"
+  T.equal(Webserve.classify(~body=Some(older), ~self=Webserve.page()), Webserve.Stale)
+})
+
+T.test("something else on the port is foreign", () => {
+  T.equal(
+    Webserve.classify(
+      ~body=Some("<html><title>Error response</title>Error code: 404</html>"),
+      ~self=Webserve.page(),
+    ),
+    Webserve.Foreign,
+  )
+})
+
+T.test("nothing answering is down", () =>
+  T.equal(Webserve.classify(~body=None, ~self=Webserve.page()), Webserve.Down)
+)
+
+T.test("only a --serve-viewer for this port may be stopped as ours", () => {
+  // A stranger that happens to hold the port is never signalled: the page mark
+  // alone is not proof enough.
+  T.ok(
+    Webserve.isOurServerCommand(
+      ~command="node /x/Entry.res.mjs --serve-viewer 6080",
+      ~port=6080,
+    ),
+  )
+  T.ok(!Webserve.isOurServerCommand(~command="python -m http.server 6080", ~port=6080))
+  T.ok(
+    !Webserve.isOurServerCommand(
+      ~command="node /x/Entry.res.mjs --serve-viewer 6099",
+      ~port=6080,
+    ),
+  )
+})

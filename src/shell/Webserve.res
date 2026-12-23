@@ -94,6 +94,38 @@ let pageMark = "<title>passenger</title>"
 /// Did this body come from us? Pure, so it is testable.
 let isViewerPage = body => body->Option.getOr("")->String.includes(pageMark)
 
+/// What is answering on the viewer port now.
+///
+/// The middle two are the pair `isViewerPage` could not tell apart until ticket
+/// 065: a `--serve-viewer` from a build no longer in the working tree passed
+/// the mark check, kept the port, and served its own compiled-in copy of the
+/// page -- three committed viewer fixes invisible to the human testing them,
+/// with every tool call reporting success.
+type occupant =
+  | Current
+  | Stale
+  | Foreign
+  | Down
+
+/// Pure: what a fetched body says the port is serving (ticket 065).
+///
+/// `Current` compares the whole body against the page this build serves, which
+/// is the thing in question and costs no second identity to keep in sync: a
+/// build that changed only server-side code leaves the page byte-identical and
+/// is right to read as current; the build that changed the viewer does not.
+let classify = (~body, ~self) =>
+  switch body {
+  | None => Down
+  | Some(body) =>
+    if !isViewerPage(Some(body)) {
+      Foreign
+    } else if body == self {
+      Current
+    } else {
+      Stale
+    }
+  }
+
 // --- the server -------------------------------------------------------------
 
 type httpServer
@@ -155,11 +187,36 @@ let fetchPath = async (port, ~path="/") =>
   | exception _ => None
   }
 
-/// Is *our* viewer answering on that port -- not merely something?
+/// What is answering on the port right now. `Down` after nothing came back is
+/// only "nothing is listening": a socket that answers with something other than
+/// our page is a stranger (`Foreign`), the distinction `listening` carried.
+let occupant = async port =>
+  switch classify(~body=await fetchPath(port), ~self=page()) {
+  | Down =>
+    if await listening(port) {
+      Foreign
+    } else {
+      Down
+    }
+  | other => other
+  }
+
+/// Is *this build's* viewer answering on that port?
 ///
-/// The question `listening` was standing in for, and could not answer. One
-/// request against a server that is by definition local and up.
-let serving = async port => isViewerPage(await fetchPath(port))
+/// Before ticket 065 this asked only whether the body carried our mark, which
+/// an older build's page also did; `Current` is the question `ensure` needs.
+let serving = async port =>
+  switch await occupant(port) {
+  | Current => true
+  | _ => false
+  }
+
+/// Whoever is on the port, as `pid (command line)`.
+let whoOn = port =>
+  switch NestedSessions.listenerOn(port) {
+  | Some((pid, command)) => `pid ${pid->Int.toString} (${command})`
+  | None => "an unidentifiable process"
+  }
 
 /// Whoever is on the port, and why this tool is not taking it from them.
 ///
@@ -168,14 +225,9 @@ let serving = async port => isViewerPage(await fetchPath(port))
 /// would be this tool's decision to make on their behalf, out of an agent-facing
 /// call, which is the kind of destructive act ticket 057 deliberately kept out of
 /// agent hands.
-let squatter = port => {
-  let who = switch NestedSessions.listenerOn(port) {
-  | Some((pid, command)) => `pid ${pid->Int.toString} (${command})`
-  | None => "an unidentifiable process"
-  }
-  `${who} answers on ${port->Int.toString} but serves no viewer page; stop it and ` ++
+let squatter = port =>
+  `${whoOn(port)} answers on ${port->Int.toString} but serves no viewer page; stop it and ` ++
   "call again. This tool will not kill a process it did not start"
-}
 
 // --- starting it ------------------------------------------------------------
 
@@ -196,36 +248,101 @@ let reExecArgs = port => [
   port->Int.toString,
 ]
 
-/// Start the server unless *our* server is already up. False if it cannot be, and
-/// a PORT_IN_USE failure if the port belongs to somebody else.
+/// What `ensure` did, so a presenter can say when it replaced an older build's
+/// server rather than finding its own already up.
+type ensured =
+  | Ready
+  | Started
+  | Replaced
+
+/// Stop a stale-but-ours viewer server, and say whether the port came free.
+///
+/// The deliberate exception to "this tool will not kill a process it did not
+/// start": this process serves *our* viewer page at a different build's bytes,
+/// so it is ours by construction, and refusing it is what left three committed
+/// viewer fixes invisible to the human testing them (ticket 065). Still checked
+/// for the private `--serve-viewer` flag and this port before it is signalled
+/// -- `listenerOn` names whatever holds the port, and our mark in a page is not
+/// proof enough on its own to kill a stranger.
+let isOurServerCommand = (~command, ~port) =>
+  command->String.includes(serveFlag) && command->String.includes(port->Int.toString)
+
+let stopStale = async port =>
+  switch NestedSessions.listenerOn(port) {
+  | Some((pid, command)) if isOurServerCommand(~command, ~port) =>
+    NestedSessions.terminate(pid)
+    let gone = await Poll.until(~times=20, ~everyMs=100, async () => !(await listening(port)))
+    if gone {
+      true
+    } else {
+      Posix.kill(pid, Posix.sigkill)
+      await Poll.until(~times=10, ~everyMs=100, async () => !(await listening(port)))
+    }
+  | _ => false
+  }
+
+/// Spawn the page server and wait until this build's page is what answers.
+let start = async port =>
+  switch Proc.detach(execPath, reExecArgs(port)) {
+  | None => false
+  | Some(pid) =>
+    // Recorded, because nothing used to kill this: a detached re-exec serving
+    // two static files outlived `passenger stop` until logout (ticket 076).
+    // The shared teardown names it by pid, the way `recordViewer` lets it name
+    // the window.
+    NestedSessions.recordViewerServer(pid)
+    // Serving, not listening: the bind happens before the first route exists,
+    // and a caller told "yes" in that window is told a URL it could not have
+    // fetched.
+    let up = await Poll.until(~times=20, ~everyMs=100, () => serving(port))
+    if !up {
+      switch await occupant(port) {
+      | Foreign =>
+        Errors.fail(PortInUse, "the viewer port is taken", ~detail=squatter(port))
+      | _ => ()
+      }
+    }
+    up
+  }
+
+/// Make sure this build's viewer page is the one answering. `None` if it cannot
+/// be served here at all (no noVNC), and a PORT_IN_USE failure if the port
+/// belongs to somebody else.
+///
+/// `Stale` is replaced, not refused: it is ours by construction, and killing it
+/// is what a human did by hand after ticket 065 cost them an hour.
 ///
 /// Started as a detached child rather than in this process because the server
 /// must keep serving the page for as long as the window it opened is open, and
 /// this process may be answering an entirely different call by then.
 let ensure = async port =>
-  if await serving(port) {
-    true
-  } else if await listening(port) {
+  switch await occupant(port) {
+  | Current => Some(Ready)
+  | Foreign =>
     // Something is there and it is not us. Ticket 058: this used to be a socket
     // probe alone, so a predecessor of this tool left holding the port made
     // `ensure` return true without starting anything, and the URL `showBrowser`
     // handed a human was a 404 from a stranger.
     Errors.fail(PortInUse, "the viewer port is taken", ~detail=squatter(port))
-  } else if novncRoot()->Option.isNone {
-    false
-  } else {
-    switch Proc.detach(execPath, reExecArgs(port)) {
-    | None => false
-    | Some(pid) =>
-      // Recorded, because nothing used to kill this: a detached re-exec serving
-      // two static files outlived `passenger stop` until logout (ticket 076).
-      // The shared teardown names it by pid, the way `recordViewer` lets it name
-      // the window.
-      NestedSessions.recordViewerServer(pid)
-      // Serving, not listening: the bind happens before the first route exists,
-      // and a caller told "yes" in that window is told a URL it could not have
-      // fetched.
-      await Poll.until(~times=20, ~everyMs=100, () => serving(port))
+  | Stale =>
+    if novncRoot()->Option.isNone {
+      None
+    } else if !(await stopStale(port)) {
+      Errors.fail(
+        PortInUse,
+        "the viewer port is held by an older build's viewer page",
+        ~detail=
+          `${whoOn(port)} answers on ${port->Int.toString} with an older build's ` ++
+          "viewer page and did not stop; stop it and call again",
+      )
+    } else {
+      (await start(port)) ? Some(Replaced) : None
+    }
+  | Down =>
+    if novncRoot()->Option.isNone {
+      None
+    } else {
+      (await start(port)) ? Some(Started) : None
     }
   }
 

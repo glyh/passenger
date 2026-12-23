@@ -223,6 +223,34 @@ let openWindow = async browser => {
   }
 }
 
+/// Make sure this build's viewer page is what the port answers with, or throw
+/// the one refusal a presenter knows how to word.
+let ensureViewer = async () =>
+  switch await Webserve.ensure(Config.novncPort.contents) {
+  | Some(ensured) => ensured
+  | None => throw(noViewer("cannot serve the viewer", "no noVNC found; set PASSENGER_NOVNC"))
+  }
+
+/// Say once when the shared page server was replaced, since a different build
+/// than this one answered the call before that (ticket 065).
+let ensuredNote = ensured =>
+  switch ensured {
+  | Webserve.Replaced => " (replaced a stale viewer page server shared by all sessions)"
+  | Webserve.Ready | Webserve.Started => ""
+  }
+
+/// Close only the window this tool opened.
+///
+/// The old `pkill -x` swept up every VNC client on the machine, including
+/// remote desktops that had nothing to do with this browser.
+let dismissWindow = () => {
+  switch NestedSessions.viewerPid() {
+  | Some(pid) => Posix.kill(pid, Posix.sigterm)
+  | None => ()
+  }
+  NestedSessions.clearViewer()
+}
+
 let window = {
   name: Local,
   observesPresence: true,
@@ -234,9 +262,17 @@ let window = {
     // "reconnecting", and `already open` would send them back to it.
     await requireVnc()
     let live = NestedSessions.live()
-    if windowPresented() {
+    let alreadyOpen = windowPresented()
+    let ensured = await ensureViewer()
+    if alreadyOpen && ensured == Webserve.Ready {
       `viewer already open${await prepared(live)}`
     } else {
+      // An open window whose page server was just started or replaced is
+      // showing (or failed to load) an older build's page and will not reload
+      // itself, so it is closed and reopened on the current one (ticket 065).
+      if alreadyOpen {
+        dismissWindow()
+      }
       switch viewerBrowser() {
       | None => throw(noViewer("no browser to open", `open ${pageUrl()} in any browser`))
       | Some(browser) =>
@@ -253,27 +289,13 @@ let window = {
           )
         }
 
-        if !(await Webserve.ensure(Config.novncPort.contents)) {
-          throw(noViewer("cannot serve the viewer", "no noVNC found; set PASSENGER_NOVNC"))
-        }
-
         let change = await prepared(live)
         await openWindow(browser)
-        `opened ${browser} on ${pageUrl()}${change}`
+        `opened ${browser} on ${pageUrl()}${change}${ensuredNote(ensured)}`
       }
     }
   },
-  /// Close only the window this tool opened.
-  ///
-  /// The old `pkill -x` swept up every VNC client on the machine, including
-  /// remote desktops that had nothing to do with this browser.
-  dismiss: () => {
-    switch NestedSessions.viewerPid() {
-    | Some(pid) => Posix.kill(pid, Posix.sigterm)
-    | None => ()
-    }
-    NestedSessions.clearViewer()
-  },
+  dismiss: dismissWindow,
 }
 
 // --- web: a URL for a human to open wherever they are -------------------------
@@ -292,11 +314,8 @@ let link = {
   present: async () => {
     await requireVnc()
     let live = NestedSessions.live()
-    if !(await Webserve.ensure(Config.novncPort.contents)) {
-      throw(noViewer("cannot serve the viewer", "no noVNC found; set PASSENGER_NOVNC"))
-    }
-
-    `open ${pageUrl()} to take over the browser${await prepared(live)}`
+    let ensured = await ensureViewer()
+    `open ${pageUrl()} to take over the browser${await prepared(live)}${ensuredNote(ensured)}`
   },
   dismiss: () => (),
 }

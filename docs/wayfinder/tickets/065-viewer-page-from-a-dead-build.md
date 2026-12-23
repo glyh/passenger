@@ -2,7 +2,7 @@
 id: 065
 title: The viewer answers from whichever build got the port first
 labels: [wayfinder:task]
-status: open
+status: closed
 assignee: lyh (via Claude)
 blocked_by: []
 ---
@@ -62,3 +62,51 @@ of correlation bug this map was opened for.
 Ticket 063's viewer work -- clipboard both directions, focus on connect, drops
 refused -- tested by a human immediately after the commit, with all three
 landing in a binary nothing was running.
+
+## Answer
+
+Built. The viewer port is now asked not merely "is this our page?" but "is
+this the page *this build* serves?".
+
+- **`Webserve.classify` learned the difference** — `Current`, `Stale`,
+  `Foreign`, `Down`. `Current` compares the fetched body byte for byte with
+  `page()`, which is what `serve` actually hands out under both node and the
+  bun-compiled single file; there is no second version string to drift out of
+  sync with the asset. A build that changed only server-side code serves an
+  identical page and is rightly `Current`; the build that changed the viewer
+  is `Stale`, and the `pageMark` still separates both from someone else's
+  server.
+- **A stale server is replaced, not refused.** `ensure` returns
+  `option<ensured>` — `Ready` (this build's server was already up), `Started`,
+  `Replaced` — and on `Stale` stops the old process via the pid `listenerOn`
+  names, **only** when its command line carries `--serve-viewer` and this port
+  (`isOurServerCommand`). SIGTERM, wait, SIGKILL fallback, then start this
+  build's server. A stranger on the port is still `PortInUse` with the pid
+  named; an unidentifiable or unkillable stale server refuses the same way.
+- **The reply says when it replaced one.** `showBrowser`'s `opened ...` and
+  `open ...` replies append `(replaced a stale viewer page server shared by
+  all sessions)` when `ensure` returned `Replaced`; a no-op otherwise. The
+  local window path now calls `ensure` even when the window is already open:
+  `Ready` keeps `viewer already open`, while `Replaced`/`Started` closes and
+  reopens the window, since an open page does not reload itself or recover
+  from a server that was down when it loaded.
+- **Tests**: five new cases in `test/Webserve_test.res` pin `classify`'s four
+  outcomes against the real `page()` and `isOurServerCommand`'s gate; suite
+  188/188. End-to-end smoke (scratch run outside the repo, not committed): a
+  fake older-build server on the port reading as `Stale`, `ensure` returned
+  `Replaced`, `GET /` then returned this build's page, the old pid was gone,
+  and a second `ensure` returned `Ready`.
+
+### Accepted consequences, not open questions
+
+- One port is machine-wide: two live builds of passenger will replace the
+  shared server each time the other calls `ensure`, and the last caller's
+  build wins. That is what the reply's note is for, and it is better than the
+  old silent stale page.
+- Replacement identity is the page bytes, so a build that changes only the
+  noVNC tree or server code reads as `Current` — which is correct for the page
+  a human is served, and deliberately not a whole-binary version check.
+- Not exercised as a test: two processes racing to replace the stale server at
+  once. The second's `stopStale` finds no listener and `start` polls `serving`,
+  so the losing server is harmless; the race is left as accepted rather than
+  claimed as handled.

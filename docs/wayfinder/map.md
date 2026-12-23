@@ -86,6 +86,16 @@ get](tickets/020-how-thin-can-this-layer-get.md).
 
 <!-- one line per closed ticket -->
 
+- [The viewer answers from whichever build got the port first](tickets/065-viewer-page-from-a-dead-build.md)
+  — **closed: the page is compared byte for byte with this build's own, and a
+  stale-but-ours `--serve-viewer` is stopped and replaced, with the reply saying
+  so.** `Webserve.classify` (`Current`/`Stale`/`Foreign`/`Down`) and `ensure`
+  (`Ready`/`Started`/`Replaced`); replacement is gated on `listenerOn` finding
+  the `--serve-viewer` flag plus this port. The local window reopens when the
+  server was replaced or started; the shared-port consequence (two builds
+  flip-flop, last caller wins) is accepted and named in the reply. Suite 188;
+  smoke run replaced a fake stale server end-to-end.
+
 - [The session takes whatever wayvnc is on PATH](tickets/087-the-session-takes-whatever-wayvnc-is-on-path.md)
   — **closed: the wayvnc is resolved, checked and named in the generated script.**
   `PASSENGER_WAYVNC` is opt-in (no default naming a store path — that would just
