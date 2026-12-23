@@ -3,7 +3,7 @@ id: 084
 title: A reap fired 25 minutes past a horizon the tick cannot explain
 labels: [wayfinder:research]
 status: open
-assignee:
+assignee: lyh (via Claude)
 blocked_by: []
 ---
 

@@ -3,7 +3,7 @@ id: 065
 title: The viewer answers from whichever build got the port first
 labels: [wayfinder:task]
 status: open
-assignee:
+assignee: lyh (via Claude)
 blocked_by: []
 ---
 
