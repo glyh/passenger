@@ -86,6 +86,17 @@ get](tickets/020-how-thin-can-this-layer-get.md).
 
 <!-- one line per closed ticket -->
 
+- [A reap fired 25 minutes past a horizon the tick cannot explain](tickets/084-reap-fired-late.md)
+  — **closed: the tombstone now carries the watchdog's own tick history, so each
+  suspect has a number instead of a theory.** `Reaper.watch` is threaded across
+  ticks in `Watchdog` (ticks, failures + last error, max wall vs monotonic tick
+  gap, longest horizon-passed hold and its reason) and `noteText` writes
+  decided-at/written-at, horizon, newest touch, occupancy, and those counters.
+  Suspects 3 and 4 ruled out by code reading and the clock fields; suspend-vs-
+  stall separated by wall-vs-monotonic; `Config.idleStopS` now records that the
+  watchdog captures it at spawn. Historical event not retro-attributed (no
+  journal), next occurrence is. Suite 188.
+
 - [The viewer answers from whichever build got the port first](tickets/065-viewer-page-from-a-dead-build.md)
   — **closed: the page is compared byte for byte with this build's own, and a
   stale-but-ours `--serve-viewer` is stopped and replaced, with the reply saying

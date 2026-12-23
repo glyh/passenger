@@ -25,7 +25,12 @@ let tickMs = 60_000
 
 @val @scope("process") external exit: int => unit = "exit"
 
-/// One round. Returns false when there is nothing left to watch.
+/// Monotonic seconds beside the registry's wall clock, so the tombstone can
+/// separate a suspend (wall gap, no mono gap) from a stalled or failing tick
+/// (ticket 084).
+@val @scope("performance") external nowMono: unit => float = "now"
+
+/// One round. Returns the next silence clock and the updated counters.
 ///
 /// The order is deliberate. The liveness check comes first, so a browser
 /// somebody already stopped costs one HTTP request and ends this process
@@ -37,10 +42,10 @@ let tickMs = 60_000
 /// none. The stale claim goes last before the facts for the same reason it is
 /// dropped in `stop`: a `show` window closed by hand leaves a claim that
 /// would otherwise hold the reap off forever.
-let tick = async blindSince =>
+let tick = async (blindSince, watch) =>
   if !(await Targets.isUp()) {
     NestedSessions.clearWatchdog()
-    None
+    (None, watch)
   } else {
     await Reaper.sweepPresentation()
     Present.dropStaleHumanClaim(Present.select())
@@ -51,29 +56,39 @@ let tick = async blindSince =>
     }
     let now = Tabs.now()
     let newest = Tabs.newestTouch()
-    let verdict = Reaper.decide(
-      ~now,
-      ~newest,
-      ~idleStopS=Config.idleStopS.contents,
-      ~claims=Tabs.screenClaims(),
-      ~occupied,
-      ~blindSince,
-    )
+    let claims = Tabs.screenClaims()
+    let idleStopS = Config.idleStopS.contents
+    let verdict = Reaper.decide(~now, ~newest, ~idleStopS, ~claims, ~occupied, ~blindSince)
+    let idleS = now -. newest
+    let held = switch verdict {
+    | Reaper.Wait => Reaper.heldReason(~idleStopS, ~idle=idleS, ~claims, ~occupied)
+    | Fire | FireBlind => None
+    }
+    let watch = Reaper.noteTick(~watch, ~now, ~mono=nowMono(), ~held)
 
     switch verdict {
-    | Reaper.Wait => Some(Reaper.nextBlindSince(~occupied, ~current=blindSince, ~now))
+    | Reaper.Wait => (Some(Reaper.nextBlindSince(~occupied, ~current=blindSince, ~now)), watch)
     | Fire | FireBlind =>
       let blind = verdict == Reaper.FireBlind
-      let idleS = now -. newest
       // Ping first, note second, teardown last -- each survives the failure
       // of the one after it, and the teardown's SIGKILL escalation is the
       // only step that can take seconds.
       Notify.desktop.notify("passenger", `browser stopped -- ${Reaper.describe(~blind, ~idleS)}`)
-      Reaper.writeNote(~blind, ~idleS)
+      Reaper.writeNote(
+        ~stopped={
+          blind,
+          idleS,
+          decidedAt: now,
+          horizonS: idleStopS,
+          newestTouch: newest,
+          occupied,
+          watch,
+        },
+      )
       // What would not go is nobody's to hear: this process has no streams.
       let _ = await Reaper.takeDown()
       NestedSessions.clearWatchdog()
-      None
+      (None, watch)
     }
   }
 
@@ -83,18 +98,38 @@ let tick = async blindSince =>
 /// other process on this machine and a locked read is a bad reason to leave
 /// a browser running until logout. The silence clock is left where it was,
 /// so a round that could not be taken is neither evidence of silence nor
-/// evidence against it.
-let rec watch = async blindSince => {
-  let next = switch await tick(blindSince) {
+/// evidence against it. The failure is counted and its message kept for the
+/// tombstone (ticket 084): a stretch of failing ticks used to be invisible.
+let rec watch = async (blindSince, stats) => {
+  let (next, stats) = switch await tick(blindSince, stats) {
   | outcome => outcome
-  | exception _ => Some(blindSince)
+  | exception JsExn(e) =>
+    (
+      Some(blindSince),
+      Reaper.noteFailure(
+        ~watch=stats,
+        ~now=Tabs.now(),
+        ~mono=nowMono(),
+        ~error=JsExn.message(e)->Option.getOr("unknown error"),
+      ),
+    )
+  | exception _ =>
+    (
+      Some(blindSince),
+      Reaper.noteFailure(
+        ~watch=stats,
+        ~now=Tabs.now(),
+        ~mono=nowMono(),
+        ~error="unknown failure",
+      ),
+    )
   }
   switch next {
   | None => exit(0)
   | Some(blindSince) =>
     await Timers.sleep(tickMs)
-    await watch(blindSince)
+    await watch(blindSince, stats)
   }
 }
 
-watch(None)->Promise.ignore
+watch(None, Reaper.startWatch(~now=Tabs.now()))->Promise.ignore

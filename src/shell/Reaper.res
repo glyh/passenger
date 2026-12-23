@@ -92,6 +92,132 @@ let nextBlindSince = (~occupied, ~current, ~now) =>
   | Known(_) => None
   }
 
+// --- why a tick that should have fired did not (ticket 084) -----------------
+
+/// Why a tick that saw the horizon passed still did not fire, or `None`.
+///
+/// `Reaper.decide` answers only fire-or-wait, and a reap held off by a claim or
+/// a live tab recorded nothing anywhere -- so a reap that landed 25 minutes
+/// past its horizon looked exactly like a tick that never ran. This names the
+/// hold for the tombstone, and is pure so the mapping is testable.
+let heldReason = (~idleStopS, ~idle, ~claims, ~occupied) =>
+  if idleStopS == 0 || idle < Int.toFloat(idleStopS) {
+    None
+  } else {
+    switch occupied {
+    | Known(occupied) =>
+      let parts = []
+      if claims->Array.length > 0 {
+        parts->Array.push(`${claims->Array.length->Int.toString} screen claim(s)`)
+      }
+      if occupied->Array.length > 0 {
+        let tabs = occupied->Array.reduce(0, (sum, entry) => {
+          let (_, n) = entry
+          sum + n
+        })
+        parts
+        ->Array.push(
+          `${tabs->Int.toString} live tab(s) in ${occupied->Array.length->Int.toString} session(s)`,
+        )
+      }
+      parts->Array.length > 0 ? Some(parts->Array.join(" and ")) : None
+    | Unknown =>
+      let unanswered = "chrome not answering"
+      claims->Array.length > 0
+        ? Some(`${claims->Array.length->Int.toString} screen claim(s) and ${unanswered}`)
+        : Some(unanswered)
+    }
+  }
+
+/// What the watchdog has observed since it began watching (ticket 084).
+///
+/// One note number could not tell the ways a reap can be late apart: a guard
+/// holding it, a tick throwing every minute, the process asleep while the wall
+/// clock ran. Every field is here to make one of those distinguishable without
+/// a second incident.
+type watch = {
+  startedAt: float,
+  ticks: int,
+  failures: int,
+  lastError: option<string>,
+  lastTickAt: option<float>,
+  lastMonoAt: option<float>,
+  maxGapS: float,
+  maxGapAt: option<float>,
+  maxMonoGapS: float,
+  heldS: float,
+  heldBy: option<string>,
+  heldSince: option<(float, string)>,
+}
+
+let startWatch = (~now) => {
+  startedAt: now,
+  ticks: 0,
+  failures: 0,
+  lastError: None,
+  lastTickAt: None,
+  lastMonoAt: None,
+  maxGapS: 0.0,
+  maxGapAt: None,
+  maxMonoGapS: 0.0,
+  heldS: 0.0,
+  heldBy: None,
+  heldSince: None,
+}
+
+/// Fold one round into the counters. `held` is `Some` when the horizon had
+/// passed and this round waited anyway; `failure` is `Some` when the tick
+/// threw before deciding.
+///
+/// Wall time (`now`, from the same shared clock the registry uses) and a
+/// monotonic reading (`mono`) are both recorded: a laptop suspend leaves a
+/// large wall gap and a small monotonic one, while a stalled event loop leaves
+/// both large (ticket 084's fifth suspect, after the ticket's four).
+let advance = (~watch, ~now, ~mono, ~held, ~failure) => {
+  let gap = switch watch.lastTickAt {
+  | Some(prev) => now -. prev
+  | None => 0.0
+  }
+  let monoGap = switch watch.lastMonoAt {
+  | Some(prev) => mono -. prev
+  | None => 0.0
+  }
+  let (heldSince, heldS, heldBy) = switch held {
+  | None => (None, watch.heldS, watch.heldBy)
+  | Some(why) =>
+    let (since, fromWhy) = switch watch.heldSince {
+    | Some(pair) => pair
+    | None => (now, why)
+    }
+    let length = now -. since
+    if length >= watch.heldS {
+      (Some((since, fromWhy)), length, Some(fromWhy))
+    } else {
+      (Some((since, fromWhy)), watch.heldS, watch.heldBy)
+    }
+  }
+  {
+    ...watch,
+    ticks: watch.ticks + 1,
+    failures: failure->Option.isSome ? watch.failures + 1 : watch.failures,
+    lastError: failure->Option.isSome ? failure : watch.lastError,
+    lastTickAt: Some(now),
+    lastMonoAt: Some(mono),
+    maxGapS: gap > watch.maxGapS ? gap : watch.maxGapS,
+    maxGapAt: gap > watch.maxGapS ? Some(now) : watch.maxGapAt,
+    maxMonoGapS: monoGap > watch.maxMonoGapS ? monoGap : watch.maxMonoGapS,
+    heldS,
+    heldBy,
+    heldSince,
+  }
+}
+
+let noteTick = (~watch, ~now, ~mono, ~held) =>
+  advance(~watch, ~now, ~mono, ~held, ~failure=None)
+
+let noteFailure = (~watch, ~now, ~mono, ~error) =>
+  advance(~watch, ~now, ~mono, ~held=None, ~failure=Some(error))
+
 // --- summoning the carrier --------------------------------------------------
 
 @val @scope("process") external execPath: string = "execPath"
@@ -203,7 +329,14 @@ let takeDown = async () => {
 
 let noteFile = () => Fs.join(Config.stateDir.contents, "idle-stop")
 
-let nowIso = () => Date.make()->Date.toISOString
+let isoAt = seconds => Date.fromTime(seconds *. 1000.0)->Date.toISOString
+
+let durationS = s =>
+  if s < 120.0 {
+    `${Float.toInt(s)->Int.toString}s`
+  } else {
+    `${Float.toInt(s /. 60.0)->Int.toString}m`
+  }
 
 /// What happened, in one clause -- the ping and the note say the same thing,
 /// so a human comparing the desktop notification with `browserStatus` is
@@ -215,6 +348,49 @@ let describe = (~blind, ~idleS) => {
     : `nobody had used it for ${mins->Int.toString} min`
 }
 
+/// Everything a reap needs to be attributable after the fact (ticket 084).
+type stopped = {
+  blind: bool,
+  idleS: float,
+  /// Wall seconds on the shared clock -- the same reading the idle figure was
+  /// measured from, so the arithmetic can be checked against `newestTouch`.
+  decidedAt: float,
+  horizonS: int,
+  newestTouch: float,
+  occupied: occupied,
+  watch: watch,
+}
+
+/// The tombstone's one line: the sentence it always carried, then the facts
+/// that attribute a late reap -- decided vs written time, the horizon that was
+/// actually in force, the touch the idle figure came from, occupancy at the
+/// decision, and the watchdog's own tick history. Pure so it can be pinned
+/// without a browser or a clock.
+let noteText = (~stopped: stopped, ~writtenAt) => {
+  let s = stopped
+  let w = s.watch
+  let occupied = switch s.occupied {
+  | Known(sessions) => `known (${sessions->Array.length->Int.toString} sessions with live tabs)`
+  | Unknown => "unknown (chrome did not answer)"
+  }
+  let failure = switch w.lastError {
+  | Some(e) => `, last error ${e}`
+  | None => ""
+  }
+  let gapAt = switch w.maxGapAt {
+  | Some(at) => ` at ${isoAt(at)}`
+  | None => ""
+  }
+  `browser stopped at ${isoAt(writtenAt)} -- ${describe(~blind=s.blind, ~idleS=s.idleS)}; ` ++
+  "the next call starts a fresh one; your kept tabs are gone " ++
+  `[decided ${isoAt(s.decidedAt)} (written +${Float.toInt((writtenAt -. s.decidedAt) *. 1000.0)->Int.toString}ms); ` ++
+  `horizon ${s.horizonS->Int.toString}s; newest touch ${isoAt(s.newestTouch)}; ` ++
+  `occupied ${occupied}; watching since ${isoAt(w.startedAt)}: ${w.ticks->Int.toString} ticks, ` ++
+  `${w.failures->Int.toString} failed${failure}; max tick gap ${durationS(w.maxGapS)} wall vs ` ++
+  `${durationS(w.maxMonoGapS)} mono${gapAt}; held ${durationS(w.heldS)} by ` ++
+  `${w.heldBy->Option.getOr("nothing")}]`
+}
+
 /// Written *before* the teardown, deliberately: the teardown's SIGKILL
 /// escalation can take seconds, and the note is the only explanation a
 /// caller gets if the process dies mid-way. Deliver-once (076, amended):
@@ -223,13 +399,9 @@ let describe = (~blind, ~idleS) => {
 /// `passenger stop`, overwritten by the next reap. Never cleared by a start,
 /// which is what lets it survive the very restart that erased the tabs it
 /// explains.
-let writeNote = (~blind, ~idleS) => {
+let writeNote = (~stopped: stopped) => {
   Fs.mkdirp(Config.stateDir.contents)
-  Fs.writeFileSync(
-    noteFile(),
-    `browser stopped at ${nowIso()} -- ${describe(~blind, ~idleS)}; ` ++
-    "the next call starts a fresh one; your kept tabs are gone",
-  )
+  Fs.writeFileSync(noteFile(), noteText(~stopped, ~writtenAt=Date.now() /. 1000.0))
 }
 
 /// Read without consuming -- `browserStatus` reports it however often it is

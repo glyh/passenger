@@ -66,6 +66,10 @@ let attachTimeoutS = ref(int("PASSENGER_ATTACH_TIMEOUT", 15, 1, 2147483647))
 /// The blind horizon -- reaping a browser that stopped answering -- is
 /// derived from this one, 8x, so one variable governs both and "never"
 /// cannot be argued with half of.
+///
+/// The watchdog captures this at spawn, so changing it -- including by changing
+/// the default -- affects the next Chrome start, not a browser already being
+/// watched (ticket 084).
 let idleStopS = ref(int("PASSENGER_IDLE_STOP", 2700, 0, 2147483647))
 
 let vncHost = ref(raw("PASSENGER_VNC_HOST")->Option.getOr("127.0.0.1"))

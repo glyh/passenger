@@ -2,7 +2,7 @@
 id: 084
 title: A reap fired 25 minutes past a horizon the tick cannot explain
 labels: [wayfinder:research]
-status: open
+status: closed
 assignee: lyh (via Claude)
 blocked_by: []
 ---
@@ -72,3 +72,63 @@ close this; if it is a real delay, the fix belongs with 078.
 Up to 25 minutes is up to 25 minutes of an unthrottled browser per reap — this
 is a 078 ticket wearing 084's name. Do not reopen "stop Chrome more often":
 076 answered that.
+
+## Answer
+
+Built: the tombstone now carries the facts that make a late reap attributable
+on the next occurrence, and the unordered suspects are written into its line
+as fields rather than inferred later from nothing.
+
+`Watchdog` now carries a `Reaper.watch` across ticks (`startWatch`,
+`noteTick`, `noteFailure` — pure, so all the arithmetic is in `test/Reaper_test.res`):
+ticks, failures plus the last error message, the largest wall-clock gap between
+ticks **and** the largest monotonic gap, when the largest wall gap happened, and
+the longest stretch during which the horizon had passed but a claim, live tab or
+unanswered Chrome held the reap — with its reason. On fire, `Reaper.writeNote`
+writes the old sentence plus one bracketed line: decided-at, written-at with
+the ms difference, the horizon actually in force, the `newestTouch` timestamp
+the idle figure was measured from, occupancy at the decision (`Known n sessions`
+or `Unknown`), how long this watchdog had been watching, ticks/failures/last
+error, wall-vs-monotonic max tick gap, and held time/reason. `Reaper.noteText`
+is pure and pinned in tests. Suite 188/188.
+
+### Which suspect is which number now
+
+1. **Guards held it** — `held 25m by ...` (`1 screen claim(s)`, `N live
+   tab(s) in M session(s)`, or `chrome not answering`, and their combination).
+   A legitimate hold is still silent on the desktop; it is now visible in the
+   note, which is what the ticket asked.
+2. **The tick threw** — `N failed, last error ...` while the wall and monotonic
+   gaps stay normal (~60s). Before, `Watchdog.watch` threw the error away.
+3. **Stop latency / write-time vs decision-time** — recorded separately:
+   `decided <ISO> (written +Nms)`. Both readings were already taken before
+   `takeDown` in the shipped code (`idleS` from the decision's `now`, the note
+   right after), so this suspect was not the 25 minutes; the field now proves
+   that rather than relying on a reading of the source.
+4. **`newestTouch` fallback arithmetic** — `newest touch <ISO>` is now in the
+   note. Note this suspect cannot produce a *late* reap: a stale older touch
+   makes idle look larger, hence earlier; and in today's `Tabs`, `sessions`
+   rows are never swept or deleted (only `reset` on a fresh Chrome), so the
+   `MAX(touched_at)` fallback premise belongs to the pre-094 `Lanes` code.
+   Recorded anyway so the arithmetic is checkable.
+5. **Suspend or a stalled event loop (not in the ticket, added because it is
+   the one shape a tick-count alone cannot see)** — wall gap >> monotonic gap
+   is a suspend (Node's timers and `performance.now()` are on a clock that
+   stops during suspend while the registry's `Date.now()` clock jumps on
+   resume); both large is a stalled/frozen process. That is recorded as
+   `max tick gap 25m wall vs 60s mono at <time>`.
+
+### Honest limit
+
+The historical 25 minutes cannot be retro-attributed: no journal entries from
+that window survived on this machine (checked during this work). What is
+verifiable is the pairing of the four remaining suspects with printed numbers,
+and a rerunnable check: read those fields at the next late reap. Whatever is
+real there belongs with 076/078's family — this ticket is reporting, as its
+Acceptance allowed.
+
+Also written down where it will be found: `Config.idleStopS` now says in its
+comment that the watchdog **captures `PASSENGER_IDLE_STOP` at spawn**, so
+changing the value (including its default) applies from the next Chrome start,
+not to a browser already being watched — the design fact the ticket asked to
+have on the record before it is rediscovered as a bug.
