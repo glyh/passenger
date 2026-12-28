@@ -36,8 +36,6 @@ type route
 @send external fulfill: (route, {..}) => promise<unit> = "fulfill"
 @send external route: (Pw.page, string, route => promise<unit>) => promise<unit> = "route"
 
-let spinner = "passenger-walker-"
-
 let sparePort = async () => {
   let probe = createServer()
   await Promise.make((resolve, _reject) => probe->listen(0, "127.0.0.1", () => resolve()))
@@ -56,13 +54,6 @@ let sparePort = async () => {
 let browser: ref<option<Pw.browser>> = ref(None)
 let context: ref<option<Pw.context>> = ref(None)
 let chromePid: ref<option<int>> = ref(None)
-let stateDir = ref("")
-
-let envPort = () => {
-  let dir = mkdtempSync(tmpdir() ++ "/passenger-walker-")
-  stateDir := dir
-}
-
 let alive = pid =>
   switch killPid(-pid, "0") {
   | () => true
