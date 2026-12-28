@@ -166,9 +166,14 @@ let coredumpOf = (program, pid) =>
     entries->Array.find(entry =>
       switch entry->String.split(".") {
       | fields =>
-        fields->Array.get(0) == Some("core") &&
-        fields->Array.get(1) == Some(program) &&
-        fields->Array.get(4)->Option.flatMap(v => Int.fromString(v)) == Some(pid)
+        switch (
+          fields->Array.get(0),
+          fields->Array.get(1),
+          fields->Array.get(4)->Option.flatMap(v => Int.fromString(v)),
+        ) {
+        | (Some("core"), Some(name), Some(found)) => name === program && found === pid
+        | _ => false
+        }
       }
     )
   | exception _ => None

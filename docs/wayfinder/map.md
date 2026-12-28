@@ -1205,3 +1205,9 @@ get](tickets/020-how-thin-can-this-layer-get.md).
   on. See [teardown](tickets/090-teardown-kills-pids-that-are-already-dead.md),
   [the probe](tickets/092-no-timeout-on-a-subprocess-probe.md) and [the line
   count](tickets/093-where-off-by-one.md).
+- [Warnings are errors, says CLAUDE.md, and a warning 102 has been standing in
+  the build](tickets/091-warning-102-is-not-an-error.md)
+  — made true: `-warn-error +a` in `rescript.json`, the three 102s in
+  `coredumpOf` rewritten as a `switch` over the fields with `===`, and a second
+  standing warning the ticket had not counted — a warning 3 (`sliceToEnd`) in
+  `Launch.res` — fixed in the same pass. Clean build silent, 188 green.

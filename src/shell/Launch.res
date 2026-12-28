@@ -44,7 +44,7 @@ let neatvncVersion = report =>
   ->Array.find(line => line->String.trim->String.startsWith("neatvnc:"))
   ->Option.flatMap(line => line->String.trim->String.split(" ")->Array.get(1))
   ->Option.map(tag => {
-    let noTag = tag->String.startsWith("v") ? tag->String.sliceToEnd(~start=1) : tag
+    let noTag = tag->String.startsWith("v") ? tag->String.slice(~start=1, ~end=tag->String.length) : tag
     noTag->String.split("-")->Array.get(0)->Option.getOr(noTag)
   })
 

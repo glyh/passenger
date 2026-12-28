@@ -2,7 +2,7 @@
 id: 091
 title: Warnings are errors, says CLAUDE.md, and a warning 102 has been standing in the build
 labels: [wayfinder:task]
-status: open
+status: closed
 assignee: lyh (via Claude)
 blocked_by: []
 ---
@@ -53,3 +53,22 @@ and correct here, so this is not a bug report about the comparison.
 While merging ticket 089, whose fork reported it as a pre-existing warning it had
 deliberately left alone. Verified against the base commit rather than taken from
 the report.
+
+
+## Answer
+
+Made true rather than said less. `rescript.json`'s `compiler-flags` gained
+`"-warn-error +a"`, so every warning the `-w` list enables now fails the build.
+
+Two sites were standing in the way, not one. The three 102s were all in
+`coredumpOf` (`src/shell/NestedSessions.res`), where the pid match compared
+`option<int>` and two `option<string>`s with `==`; it is a `switch` on the
+three fields with `===` for the string and int now. The ticket had counted only
+the 102s from one grep; a clean build also emitted a **warning 3** at
+`src/shell/Launch.res:47` — `String.sliceToEnd` deprecated — now `String.slice(
+~start=1, ~end=tag->String.length)`. The flag and both fixes are one change:
+turning warnings into errors cannot land without fixing what is already med
+yellow.
+
+Verified: `npx rescript clean && npx rescript build` compiles 60 modules with
+no diagnostics; `npm test` 188/188. CLAUDE.md's sentence is now true as written.
