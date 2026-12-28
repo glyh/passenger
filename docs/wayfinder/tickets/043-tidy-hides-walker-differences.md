@@ -2,7 +2,7 @@
 id: 043
 title: tidy() normalises away the differences the walker suite would catch
 labels: [wayfinder:task]
-status: open
+status: closed
 assignee: lyh (via Claude)
 blocked_by: []
 ---
@@ -133,3 +133,38 @@ the suite.
 `skills/using-passenger/markdown.js`. Every `walker.js` above means that
 file; the line numbers are unchanged apart from its header comment, which
 was rewritten in the same commit. The traversal is still called a walk.
+
+
+## Answer
+
+The walker has a suite again: `test/Walker_test.res`, nineteen cases, in
+ReScript among the other tests. It launches its own headless Chrome (spare
+port, temp profile, `Proc.detach` + `Proc`/`Poll` as `live/LiveCdp.res` does),
+loads a fixture with `setContent`, reads `skills/using-passenger/scripts/markdown.js`
+off disk and evaluates it through `eval` exactly as `references/reading-a-page.md`
+tells a caller to — no seam, no mock, no `inner_text` fallback.
+
+- The seventeen browser cases from `tests/test_walker.py` are ported one for
+  one: decoy cards vs. the root heuristic, the 40-character emptiness guard,
+  adjacent blocks, relative and signed URLs, fragment links, the href
+  histogram, attribute labels, deferred list markers, fenced code, the
+  visibility options, and the four tidying rules.
+- Two the old suite never held: `unstrip-asides.js` on a docutils-style
+  footnote (`aside.footnote` inside an `aside.footnote-list`), asserting the
+  footnote is absent before, present after, and the second run rescues zero
+  (ticket 051); and a byte-level check that no single-backslash `\uXXXX`
+  escape hides in `markdown.js` (ticket 052's property, needing no browser).
+- Whether `tidy` still hides things is now answerable by construction rather
+  than by a seam: the walker's contract is its tidied string (decision 3), so
+  the suite asserts on what a caller actually receives. The blank-run cases
+  (`a run of empty blocks collapses to one blank line`, `prose mentioning a
+  fence`, `an unterminated fence`) are the ones decision 4 was about; the next
+  bug in block boundaries can be written as another fixture here.
+
+`flake.nix` gained `nativeCheckInputs = [ pkgs.chromium ]` and sets
+`PASSENGER_CHROME` in `checkPhase`, matching what ticket 028 did for the old
+Python suite: the test starts a browser in `nix build` rather than skipping.
+The browser is check-only; the tool still takes the host's Chrome.
+
+Verified: `npm test` 207/207; `npx rescript build` silent under 091's
+`-warn-error +a`.

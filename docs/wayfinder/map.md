@@ -1211,3 +1211,10 @@ get](tickets/020-how-thin-can-this-layer-get.md).
   `coredumpOf` rewritten as a `switch` over the fields with `===`, and a second
   standing warning the ticket had not counted — a warning 3 (`sliceToEnd`) in
   `Launch.res` — fixed in the same pass. Clean build silent, 188 green.
+- [tidy() normalises away the differences the walker suite would
+  catch](tickets/043-tidy-hides-walker-differences.md)
+  — a suite exists again: `test/Walker_test.res` starts a real headless Chrome
+  and evaluates `markdown.js` off disk as the skill recipe does. The old
+  seventeen cases are ported, plus footnote rescue through `unstrip-asides.js`
+  and the byte-level escape check 052 asked for. Chromium is pinned for
+  `doCheck`; the tool still takes the host's Chrome. 207 green.

@@ -155,15 +155,22 @@
 
           nativeBuildInputs = [ pkgs.makeWrapper ];
 
-          # None of the suite drives a real Chrome, so it needs no pinned browser:
-          # it is unit tests over the pure core, plus a handful that spawn
-          # `/bin/sh` and bind a loopback port, both of which the sandbox has.
-          # Kept in the same derivation as the build rather than a separate
-          # `checks` output, because there is no browser dependency forcing them
-          # apart.
+          # The markdown recipe is JavaScript over a live document, so the one
+          # test that covers it needs a browser (ticket 043). This is not the
+          # browser the tool fetches with -- that one is deliberately the
+          # host's, so its version keeps drifting with the vendor's releases.
+          # A browser only ever handed a fixture string has no fingerprint to
+          # keep current, and pinning it is what stops the test from quietly
+          # skipping in the one command that gates the repo.
+          nativeCheckInputs = [ pkgs.chromium ];
+
+          # Everything else in the suite is unit tests over the pure core, plus
+          # a handful that spawn `/bin/sh` and bind a loopback port, both of
+          # which the sandbox has.
           doCheck = true;
           checkPhase = ''
             runHook preCheck
+            export PASSENGER_CHROME=${pkgs.chromium}/bin/chromium
             node --test test/*_test.res.mjs
             runHook postCheck
           '';
