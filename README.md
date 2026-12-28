@@ -421,26 +421,37 @@ anywhere else, say where with `PASSENGER_NOVNC`.
 There is no wrapper outside nix, so this is your PATH, not the package's. A
 client that launches servers with a stripped environment has to be told.
 
-**2. Node 22 or newer.** `node:sqlite` (the tab registry) and a global
-`WebSocket` (the CDP socket) are both builtins there, which is why neither is a
-dependency.
+**2. Bun 1.4.2 or newer, to build one file.** `npm run compile` runs
+`bun build --compile` over `src/cli/Entry.res.mjs` and writes `./passenger`, a
+single executable that carries the four assets inside itself. Nothing is needed
+at runtime but that file, the runtime pieces above and a noVNC tree. The
+version floor is measured, not a preference: bun 1.3.14 has no `node:sqlite`,
+and its `node:http` never delivers the `101 Switching Protocols` upgrade, so
+`playwright-core`'s CDP socket dies after a 30 s timeout. `scripts/compile.sh`
+refuses anything older and says why.
 
 **3. Build it.**
 
     npm install
-    npm run build          # rescript build, emitting src/*.res.mjs
-    npm test               # optional, and it builds first anyway
+    npm run compile        # writes ./passenger (about 98 MB)
+    npm test               # optional, needs a Chrome for the walker suite
 
-Then register the entry module instead of `nix run`:
+Then register the binary instead of `nix run`:
 
     claude mcp add passenger --scope user \
       --env PASSENGER_NOVNC=/usr/share/novnc \
-      -- node /path/to/passenger/src/cli/Entry.res.mjs serve
+      -- /path/to/passenger/passenger serve
 
-Nothing about that tree is nix-specific: `playwright-core` is a library in this
-process, not a driver on the other end of a pipe, so there is no bundled
-interpreter to be linked against the wrong loader.
-Substituting nixpkgs' node for it is a fix for a problem only the store has.
+Running from source still works with node 22 or newer (`npm run build`, then
+`node src/cli/Entry.res.mjs serve`) -- `node:sqlite` and the global `WebSocket`
+are builtins there, which is why neither is an npm dependency.
+`playwright-core` is a library in this process, not a driver on the other end
+of a pipe, so there is no bundled interpreter to be linked against the wrong
+loader; substituting nixpkgs' node was a fix for a problem only the store has.
+
+noVNC stays external on purpose (ticket 083): it is a tree of files this server
+hands out over HTTP, addressed by relative URL, not one asset read into a
+string. That is the one prerequisite a single-file build does not carry.
 
 ### Why not Docker
 

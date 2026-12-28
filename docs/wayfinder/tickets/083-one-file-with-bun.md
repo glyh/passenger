@@ -2,7 +2,7 @@
 id: 083
 title: Ship one file with bun, and stop needing nix
 labels: [wayfinder:grilling]
-status: open
+status: closed
 assignee: lyh (via Claude)
 blocked_by: [082]
 ---
@@ -128,3 +128,41 @@ along with it.
 [082](082-watchdog-reexec-as-a-flag.md) is the prerequisite;
 [085](085-cdp-path-has-no-test.md) is the guard that makes the version floor
 enforceable rather than merely written down.
+
+
+## Answer
+
+The single-file path is built, verified on trunk, and documented as *the*
+without-nix install. Measured on this machine, 2026-12-28, bun 1.4.5:
+
+- `npm run compile` (`scripts/compile.sh`) built `/tmp/passenger-083` in
+  **0.42 s**, **97,705,072 B**, from `src/cli/Entry.res.mjs` with
+  `--external chromium-bidi`. The version floor and the reason stay in the
+  script (and the README): 1.3.14 lacks `node:sqlite` and its `node:http` never
+  emits the `101` upgrade, so playwright's CDP socket times out.
+- A raw JSON-RPC probe against that binary, in a temp `PASSENGER_STATE` with
+  spare ports (`9333` / `5933` / `6133`), verified the loaded app end to end:
+  - `--serve-viewer 6133` served `GET /` from the **embedded** assets — 200,
+    **6,997 B**, `<title>passenger</title>`, matching node's bytes — and
+    `GET /novnc/core/rfb.js` from `PASSENGER_NOVNC` (200).
+  - `serve` answered `initialize` (serverInfo `passenger 0.1.0`), `tools/list`
+    (six tools), `browserStatus` (`daemon: down`), and a real `script` call —
+    `await Page.goto('data:text/html,<title>ok083</title>…'); return await
+    Page.title()` — that started the nested sway/wayvnc/Chrome session from the
+    compiled binary and returned `{"returned":"ok083","wallChecked":false}`.
+- **noVNC stays external**, per `Webserve.novncRoot`'s comment: it is a tree
+  served over HTTP by relative URL, not one file in a map, and embedding it
+  would mean rebuilding the routing around mangled embedded names. The
+  prerequisite list a one-file build still owes is: `sway`, `swaymsg`, `wayvnc`,
+  `wlr-randr`, `wayland-info`, optional `dbus-send` for the IME, a host
+  `google-chrome-stable` (or `PASSENGER_CHROME`), and noVNC's static files (the
+  three well-known paths, or `PASSENGER_NOVNC`).
+- **The flake stays** for the dev shell and the checked build. The binary is an
+  additional shipping path, not a replacement: the nix derivation still pins
+  sway/wayvnc/noVNC and now pins a check-only chromium for the walker suite
+  (043).
+
+README's *Without nix* section now leads with `npm run compile` → `./passenger`
+and registers the binary; running from source with Node 22+ is kept as the
+alternative. No source changes were needed: the asset half from `de73d50`,
+`082`'s argv-position dispatch and `094`'s lane removal all hold in the binary.

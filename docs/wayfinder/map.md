@@ -1218,3 +1218,10 @@ get](tickets/020-how-thin-can-this-layer-get.md).
   seventeen cases are ported, plus footnote rescue through `unstrip-asides.js`
   and the byte-level escape check 052 asked for. Chromium is pinned for
   `doCheck`; the tool still takes the host's Chrome. 207 green.
+- [Ship one file with bun, and stop needing nix](tickets/083-one-file-with-bun.md)
+  — **closed: the single-file binary is the without-nix install.** Measured on
+  trunk under bun 1.4.5: 97.7 MB in 0.42 s, serving the viewer page and noVNC,
+  answering MCP, and starting a real nested Chrome and running a `script` from
+  the binary. noVNC stays an external prerequisite (a tree served over HTTP,
+  not an embeddable asset); the flake stays for the dev shell and checked build.
+  README now leads with `npm run compile` → `./passenger`.
