@@ -330,13 +330,16 @@ An earlier version started a private fcitx5 on a private bus against a *copy* of
 asked out loud: why run a second one? The copy also turned out to be a symlink
 back to the original, so the isolation it claimed was never real.
 
-**It is off by default, because it crashes Chrome.** `PASSENGER_IME=fcitx5`
-turns it on; measured on fresh profiles one variable apart, the browser runs a
-clean minute without it and segfaults within a second with it. A separate fcitx5
-attached by hand crashes it the same way, so the fault is an input method being
-present rather than this reuse. Ticket 067 has the measurements and the places
-to look. Until then CJK goes in by pasting, which the viewer's clipboard
-supports both ways.
+**It is on by default.** `PASSENGER_IME=none` turns it off. It was off for a
+while because it segfaulted Chrome -- ticket 067 measured a clean minute without
+an IME and a crash within a second with one -- and the crash dumps from those
+trials put the fault in `libxkbcommon`'s XKB state update, called from Chrome's
+keyboard layout engine. Both libraries have moved since (Chrome 159, fcitx5
+5.1.25, libxkbcommon 1.13.3), and three fresh-profile trials on 2026-12-28
+could not reproduce it: the browser ran 25-70s with the IME attached, fcitx5
+showed the nested display's input contexts, and typing went through. If a host
+still crashes, `PASSENGER_IME=none` is the escape hatch; CJK can always be
+pasted, which the viewer's clipboard supports both ways.
 
 ## Environment
 
@@ -347,8 +350,8 @@ supports both ways.
     PASSENGER_IDLE_STOP     seconds the browser may sit unused before it is
                             stopped, and everything started with it torn down
                             (default 2700, 45 minutes; `0` never stops it)
-    PASSENGER_IME           `none` (default; see ticket 067) or `fcitx5`, which
-                            asks the running one to serve the session too
+    PASSENGER_IME           `fcitx5` (default), which asks the running one to
+                            serve the session too, or `none`
     PASSENGER_WM            window backend
     PASSENGER_VNC_HOST/PORT default 127.0.0.1:5900 (websocket)
     PASSENGER_NOVNC_PORT    viewer page (default 6080)
@@ -411,7 +414,7 @@ the process your MCP client launches:
     wlr-randr, wayland-info   the nested output's scale, which sets the density
                               the browser renders at (wayland-info ships with
                               wayland-utils)
-    dbus-send                 only for PASSENGER_IME=fcitx5
+    dbus-send                 the IME (PASSENGER_IME=fcitx5, the default)
     google-chrome-stable      the browser, or whatever PASSENGER_CHROME names
 
 Plus noVNC's static files, which are the viewer page. `/usr/share/webapps/novnc`,

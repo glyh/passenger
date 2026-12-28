@@ -2,7 +2,7 @@
 id: 067
 title: An attached input method segfaults the nested Chrome
 labels: [wayfinder:task]
-status: open
+status: closed
 assignee: lyh (via Claude)
 blocked_by: []
 ---
@@ -74,3 +74,44 @@ So: why does Chrome die, and can the IME be had without it?
 `PASSENGER_IME` defaults to `none`, and the whole mechanism is one D-Bus call
 behind it. A browser that cannot compose is worse than one that can; a browser
 that does not start is worse than both.
+
+
+## Answer
+
+**What killed it was `libxkbcommon`.** Nobody had read the crash dumps; six of
+them survive in `~/.config/google-chrome/Crash Reports/completed/` from
+2026-08-25 13:54-14:15, matching the trials. Parsed, all six are the same
+signal: `SIGSEGV`, exception address in `libxkbcommon.so.0` at offset
+`0x2c911` -- the `xkb_state_update_key` / `xkb_state_update_latched_locked`
+region -- with the return stack entirely in Chrome's keyboard-layout path.
+That is the same engine whose `No current XKB state` line the session log has
+carried all along (it is still printed, and is harmless on its own): an input
+method being present changes how Chrome drives the xkb state, and the old
+libxkbcommon died there.
+
+**It does not reproduce on this machine any more.** The three moving parts
+were each updated after the report: fcitx5 5.1.25 (Dec 3), libxkbcommon
+1.13.3 (Dec 7, replacing the build the dumps were taken against) and Chrome
+159.0.8154.112 (Dec 20). Three clean trials on 2026-12-28, fresh temp state
+and spare ports, one at a time:
+
+- `PASSENGER_IME=fcitx5` x2 -- Chrome alive at 25s (and 70s in an earlier
+  run), `browserStatus` up the whole way, `script` with `Page.click` +
+  `Page.keyboard.type('ni')` returned; `fcitx5`'s own `DebugInfo` reported
+  `Group [wayland:wayland-3] has 2 InputContext(s)`, so the session's display
+  was genuinely being served.
+- `PASSENGER_IME=none` x1 -- identical, with no nested wayland group (control).
+
+No `Segmentation fault` line, no new core, no crashpad dump from the session
+stops beyond the usual minidump a `stop --force` produces. The earlier
+contamination 061 recorded (a second Passenger server restarting Chrome on
+9222) was ruled out this time: every trial had its own state dir and ports.
+
+**So the IME is had by default again.** `Config.imeCommand` now defaults to
+`fcitx5` (`PASSENGER_IME=none` to opt out); README's IME section and env table
+record the finding. The mechanism itself was already right -- one D-Bus
+`OpenWaylandConnection` call, no second daemon -- and it fails soft when no
+fcitx5 is running (`session.log` records `no IME: fcitx5 did not answer`).
+What is not claimed: that this is a permanent fix, which is why the escape
+hatch and the record of what to look for (libxkbcommon in the dump) stay
+written down.

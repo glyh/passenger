@@ -1225,3 +1225,12 @@ get](tickets/020-how-thin-can-this-layer-get.md).
   the binary. noVNC stays an external prerequisite (a tree served over HTTP,
   not an embeddable asset); the flake stays for the dev shell and checked build.
   README now leads with `npm run compile` → `./passenger`.
+- [An attached input method segfaults the nested Chrome](tickets/067-ime-crashes-the-nested-chrome.md)
+  — **closed: the crash was in `libxkbcommon`'s XKB state update, and it no
+  longer reproduces.** The six August crash dumps in Chrome's Crash Reports
+  show one SIGSEGV at the same `libxkbcommon` offset, called from Chrome's
+  keyboard-layout engine — the `No current XKB state` noise the session log
+  already carried. fcitx5, libxkbcommon and Chrome have all updated since; three
+  clean trials on current versions survived with the IME attached (fcitx5 saw
+  the nested display's input contexts and typing went through). `PASSENGER_IME`
+  defaults to `fcitx5` again, with `none` as the escape hatch.

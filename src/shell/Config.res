@@ -95,20 +95,24 @@ let novncDir = ref(raw("PASSENGER_NOVNC"))
 /// nested one -- though by default it is the same binary.
 let viewerBrowser = ref(raw("PASSENGER_VIEWER"))
 
-/// Whether the session asks the human's IME to serve it: `fcitx5`, or `none`.
+/// Whether the session asks the human's IME to serve it: `fcitx5` or `none`.
 ///
-/// **Defaults to `none`, because it crashes Chrome** (ticket 067). Measured
-/// twice on fresh profiles, one variable apart: with no IME the browser ran out
-/// a full minute clean, and with the IME attached it segfaulted within a second.
-/// Attaching a separate fcitx5 instance by hand crashed it the same way, so this
-/// is about an input method being present at all rather than about reusing the
-/// human's one.
+/// **Defaults to `fcitx5` again** (ticket 067). It was turned off on 2026-08-25
+/// after two fresh-profile trials one variable apart: without an IME Chrome ran
+/// a clean minute, with one it segfaulted within a second, and a separate
+/// fcitx5 attached by hand did the same. The crash dumps from those trials put
+/// the fault in `libxkbcommon`'s XKB state update, called from Chrome's keyboard
+/// layout engine -- the same engine whose `No current XKB state` lines the
+/// session log has always carried.
 ///
-/// The mechanism stays, off, because it is one D-Bus call and it demonstrably
-/// works as an input method -- typed into, by hand, before it was wired in. What
-/// is not understood is why Chrome dies, and shipping a browser that does not
-/// start is worse than shipping one that cannot compose.
-let imeCommand = ref(raw("PASSENGER_IME")->Option.getOr("none"))
+/// Three clean trials on 2026-12-28 (Chrome 159.0.8154.112, fcitx5 5.1.25,
+/// libxkbcommon 1.13.3, all updated after the report) could not reproduce it:
+/// Chrome survives 25-70s with the IME attached, fcitx5 shows
+/// `[wayland:wayland-3] has 2 InputContext(s)`, and typing goes through. The
+/// mechanism is one D-Bus call and fails soft when fcitx5 is not running (the
+/// session log records `no IME`), so the default is on and `none` remains the
+/// escape hatch if a host's Chrome ever crashes again.
+let imeCommand = ref(raw("PASSENGER_IME")->Option.getOr("fcitx5"))
 
 let presenter = ref(raw("PASSENGER_PRESENTER")->Option.flatMap(Models.parsePresenter))
 let webhookUrl = ref(raw("PASSENGER_WEBHOOK"))
