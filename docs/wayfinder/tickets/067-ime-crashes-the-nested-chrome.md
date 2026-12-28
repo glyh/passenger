@@ -3,7 +3,7 @@ id: 067
 title: An attached input method segfaults the nested Chrome
 labels: [wayfinder:task]
 status: open
-assignee:
+assignee: lyh (via Claude)
 blocked_by: []
 ---
 

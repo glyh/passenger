@@ -3,7 +3,7 @@ id: 043
 title: tidy() normalises away the differences the walker suite would catch
 labels: [wayfinder:task]
 status: open
-assignee:
+assignee: lyh (via Claude)
 blocked_by: []
 ---
 

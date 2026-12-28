@@ -3,7 +3,7 @@ id: 083
 title: Ship one file with bun, and stop needing nix
 labels: [wayfinder:grilling]
 status: open
-assignee:
+assignee: lyh (via Claude)
 blocked_by: [082]
 ---
 

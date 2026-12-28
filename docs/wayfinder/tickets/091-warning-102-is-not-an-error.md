@@ -3,7 +3,7 @@ id: 091
 title: Warnings are errors, says CLAUDE.md, and a warning 102 has been standing in the build
 labels: [wayfinder:task]
 status: open
-assignee:
+assignee: lyh (via Claude)
 blocked_by: []
 ---
 
