@@ -35,4 +35,15 @@ fi
 # .res no longer compiles is the failure mode an in-source build invites.
 npm run build
 
+# playwright-core 1.62 reaches package.json and browsers.json through
+# require(path.join(packageRoot, ...)); Bun leaves those dynamic requires on
+# disk, so a binary built on another machine looks under /home/runner/... and
+# dies at startup. Point them at static neighbours so Bun embeds both files.
+_core=node_modules/playwright-core/lib/coreBundle.js
+sed -i.bak \
+  -e 's#require(import_path9\.default\.join(packageRoot, "package.json"))#require("../package.json")#' \
+  -e 's#require(import_path20\.default\.join(packageRoot, "browsers.json"))#require("../browsers.json")#' \
+  "$_core"
+rm -f "$_core.bak"
+
 exec bun build --compile --external chromium-bidi src/cli/Entry.res.mjs --outfile "${1:-passenger}"
