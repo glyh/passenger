@@ -32,9 +32,13 @@ jobs:
       - run: npm install
       - run: npm run compile
 
-      - name: Rename binary
-        run: mv passenger passenger-${{ matrix.target }}
+      - name: Package tarball
+        run: |
+          mkdir -p dist/mcp dist/skills
+          mv passenger dist/mcp/passenger
+          cp -r skills/using-passenger dist/skills/
+          tar -czf passenger-${{ matrix.target }}.tar.gz -C dist mcp skills
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: passenger-${{ matrix.target }}
+          files: passenger-${{ matrix.target }}.tar.gz
