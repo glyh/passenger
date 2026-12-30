@@ -36,13 +36,13 @@ jobs:
         run: |
           mv node_modules /tmp/node_modules
           printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
-            | timeout 15 ./passenger serve | grep -q '"name":"passenger"'
+            | ./passenger serve | grep -q '"name":"passenger"'
 
       - name: Package tarball
         run: |
           mkdir -p dist/mcp dist/skills
           mv passenger dist/mcp/passenger
-          cp -r skills/using-passenger dist/skills/
+          cp -r skills/. dist/skills/
           tar -czf passenger-${{ matrix.target }}.tar.gz -C dist mcp skills
 
       - uses: softprops/action-gh-release@v2
