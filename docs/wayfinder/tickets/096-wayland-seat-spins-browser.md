@@ -95,3 +95,50 @@ churn or Chrome's focus loop.
 
 Evidence on disk: `/tmp/pg3.data` (root-owned), `/tmp/pg3u.data`,
 `/tmp/chrome-symbols.zip`, `/tmp/chrome-symbols/debug-info/chrome.debug`.
+
+## Follow-up: it is an event storm, and the source is the virtual keyboard
+
+Measured in a throwaway session the same day (state `/tmp/rig096`, CDP port
+19333, IME off at first so the session was idle): attaching fcitx5 by hand with
+`dbus-send ... OpenWaylandConnection string:"wayland-2"` took the rig Chrome's
+main thread from ~0% to 97% within seconds. bpftrace uprobes over 3 s:
+
+    ui::WaylandSeat::HandleCapabilities        24040   (~8000/s)
+    WaylandWindowManager::UpdateActivationState 24797
+    views::FocusManager::SetFocusedViewWithReason 40959
+    views::FocusRing::RefreshLayer              41837
+    views::FocusManager::RestoreFocusedView     30755
+
+So `HandleCapabilities` is not one stuck call; it is invoked ~8000 times a
+second. In the same window, sway (3212514, loaded with its Arch debuginfo) had:
+
+    handle_virtual_keyboard   13364 / 2 s
+    seat_add_device           13365 / 2 s
+    seat_remove_device        13366 / 2 s
+    seat_update_capabilities  26732 / 2 s
+
+`swaymsg -t get_inputs` showed a `wlr_virtual_keyboard_v1`;
+`swaymsg -t get_seats` sampled repeatedly alternated `"capabilities": 0` and
+`2` (WL_SEAT_CAPABILITY_KEYBOARD) — a virtual keyboard device is added and
+removed thousands of times a second, and each add/remove sends
+`wl_seat.capabilities` to every client (Chrome included).
+
+Who owns the virtual keyboard? fcitx5's `libwaylandim.so` carries the option
+text verbatim: *"If enabled, when using zwp_input_method_v2, do not create and
+destroy zwp_virtual_keyboard_v1 on activate and deactivate. This may workaround
+some bug in certain Compositor, including Sway<=1.9, RiverWM<=0.3.0."* — i.e.
+by default it creates one on activate and destroys it on deactivate. The loop
+is: seat capabilities change -> Chrome `HandleCapabilities` ->
+`UpdateActivationState` -> focus save/restore on the omnibox -> text-input
+activation flips -> fcitx5 activates/deactivates and creates/destroys its
+virtual keyboard -> sway add/remove device -> seat capabilities change again.
+
+Controls: minimal sway + fcitx attached, no Chrome (`/tmp/minsway`) -> no
+virtual keyboard, sway 0%; minimal sway + wayvnc + fcitx, still no Chrome ->
+still no virtual keyboard, sway 0%. So Chrome is needed for the loop, fcitx5
+for the virtual-keyboard churn. Rig cleaned up; the shared session was never
+touched.
+
+Fix candidate: fcitx5's `WaylandIM/PersistentVirtualKeyboard=True` in
+`~/.config/fcitx5/conf/waylandim.conf` (needs an fcitx5 restart, not yet
+tested). See 097.

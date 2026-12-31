@@ -22,6 +22,19 @@ minute at idle CPU?
 - Trigger measured: `SIGSTOP` fcitx5 -> Chrome 99% -> 2%, sway 19% -> 0%;
   `SIGCONT` -> back to 99%. The loop cleared on its own ~30 min in, when
   another client touched the shared browser (096).
+- **Reproduced and attributed (096 follow-up).** In a fresh isolated session,
+  attaching fcitx5 made Chrome's main thread jump to 97%. Uprobes: Chrome got
+  `WaylandSeat::HandleCapabilities` ~8000/s; sway got `handle_virtual_keyboard`
+  ~7000/s and `seat_add_device`/`seat_remove_device` ~7000/s; `swaymsg -t
+  get_seats` showed seat capabilities alternating 0 <-> 2
+  (KEYBOARD). The device churn is fcitx5 creating and destroying
+  `zwp_virtual_keyboard_v1` on activate/deactivate (its `libwaylandim.so` own
+  option text says so). Loop: virtual keyboard add/remove -> seat capabilities
+  event -> Chrome HandleCapabilities -> UpdateActivationState -> omnibox focus
+  save/restore -> text-input activation flips -> fcitx activates/deactivates ->
+  virtual keyboard create/destroy -> ...
+- A minimal sway + wayvnc + fcitx with no Chrome showed no virtual keyboard
+  and 0% CPU, so Chrome is needed as the other half.
 - 067's default IME exists so a human taking over a session can type Chinese;
   headless agent sessions never type through it.
 - `PASSENGER_IME=none` is the existing escape hatch (documented in README and
@@ -36,6 +49,18 @@ minute at idle CPU?
 
 ## Directions, none decided
 
+0. **The obvious candidate: fcitx5's own workaround.**
+   `~/.config/fcitx5/conf/waylandim.conf` with `[WaylandIM]` and
+   `PersistentVirtualKeyboard=True` stops fcitx creating/destroying the
+   virtual keyboard on activate/deactivate (option says "Need restart").
+   That file is the human's fcitx config, not passenger state, and the
+   option affects every compositor the human uses; it has not been tested
+   against the spin yet, nor whether anything on the host depends on the
+   default. If it works, passenger can document it as the requirement or
+   carry a check/notice in `session.log` (it can read the config via
+   `dbus-send ... GetConfig` once an instance has it? or read the file).
+   Also worth an upstream fcitx5 question: why is create/destroy per
+   activation still the default when the option's own note names sway.
 1. **Make the IME attachment view-scoped rather than session-scoped.** Only
    issue `OpenWaylandConnection` when a viewer is actually going to be shown
    (`showBrowser` / the handoff path), or in a session started by `show`.
