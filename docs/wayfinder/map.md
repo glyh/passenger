@@ -1234,3 +1234,19 @@ get](tickets/020-how-thin-can-this-layer-get.md).
   clean trials on current versions survived with the IME attached (fcitx5 saw
   the nested display's input contexts and typing went through). `PASSENGER_IME`
   defaults to `fcitx5` again, with `none` as the escape hatch.
+- [A Wayland seat event can spin the browser main thread at 100%](tickets/096-wayland-seat-spins-browser.md)
+  — **closed: the browser main thread was stuck for ~30 min inside a focus
+  save/restore loop rooted at `ui::WaylandSeat::HandleCapabilities`, triggered
+  by fcitx5's `OpenWaylandConnection`.** `sudo perf record -g` plus the Chrome
+  159 debug-info zip (build ID `a0023096…`, installed under
+  `/usr/lib/debug/.build-id`) resolved the chain: seat capabilities →
+  `WaylandWindowManager::UpdateActivationState` → FocusController →
+  `views::FocusManager::StoreFocusedView`/`RestoreFocusedView` → Omnibox
+  OnBlur/OnFocus → FocusRing layers → view layer reorder; 3899/4069 samples on
+  that one tid, every stack sharing the same 18 outer frames. `SIGSTOP` fcitx5
+  took Chrome 99%→2% and sway 19%→0%; `SIGCONT` restored it. It cleared itself
+  when another client touched the shared browser. Fix direction opened as
+  [097](tickets/097-stop-the-seat-event-spinning-the-main-thread.md): gate
+  `OpenWaylandConnection` on a viewer/human (`PASSENGER_IME=none` for headless
+  sessions), or pin it upstream once an uprobe count says whether fcitx5
+  spams seat capabilities or Chrome loops on one.
