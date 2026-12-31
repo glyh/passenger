@@ -3,7 +3,7 @@ id: 095
 title: IME input does not work until the viewer window takes focus
 labels: [wayfinder:task]
 status: open
-assignee:
+assignee: lyh (via Claude)
 blocked_by: []
 ---
 
