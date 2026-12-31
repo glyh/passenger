@@ -13,6 +13,7 @@ type dirent
 @module("node:fs") external readFileSync: (string, string) => string = "readFileSync"
 @module("node:fs") external readFileBytes: string => Uint8Array.t = "readFileSync"
 @module("node:fs") external writeFileSync: (string, string) => unit = "writeFileSync"
+@module("node:fs") external appendFileSync: (string, string) => unit = "appendFileSync"
 @module("node:fs") external existsSync: string => bool = "existsSync"
 @module("node:fs") external readdirSync: string => array<string> = "readdirSync"
 @module("node:fs") external unlinkSync: string => unit = "unlinkSync"

@@ -1250,3 +1250,13 @@ get](tickets/020-how-thin-can-this-layer-get.md).
   `OpenWaylandConnection` on a viewer/human (`PASSENGER_IME=none` for headless
   sessions), or pin it upstream once an uprobe count says whether fcitx5
   spams seat capabilities or Chrome loops on one.
+- [Stop the Wayland seat event from spinning the browser main thread](tickets/097-stop-the-seat-event-spinning-the-main-thread.md)
+  — **closed: the IME attaches when a viewer is presented, not at session
+  start.** `session.sh` lost its `{ime}` block (the `ime.sh` asset is gone);
+  `Launch.attachIme` runs the single `OpenWaylandConnection` call from
+  `Present`'s presenter path (`showBrowser`, `passenger show` — all
+  presenters), so hidden sessions never attach. Failure is a note on stderr
+  and `session.log`, never a refusal. On this host fcitx5's
+  `PersistentVirtualKeyboard=True` is also set. Live check: no fcitx group for
+  the session display before `showBrowser`, `Group [wayland:wayland-2] has 2
+  InputContext(s)` after, rig Chrome 0% CPU; 208 tests green.

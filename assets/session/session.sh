@@ -20,7 +20,8 @@ echo "=== session starting, display $WAYLAND_DISPLAY, compositor $PPID ==="
 '{vnc}' --render-cursor --websocket -o {output} -S '{ctl}' '{host}' '{port}' &
 vnc_pid=$!
 
-{ime}
+# No IME here: fcitx5 is asked to attach when a viewer is actually presented,
+# not when the session starts. A hidden session never carries one (096/097).
 
 # The host's config directory, minus the one file in it that decides what this
 # browser *is*.

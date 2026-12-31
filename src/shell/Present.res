@@ -145,6 +145,29 @@ let requireVnc = async () =>
   | _ => ()
   }
 
+/// Ask the human's own fcitx5 to serve this session's display, now that a
+/// viewer is actually about to be put in front of someone. Not at session
+/// start: attaching an IME only to reach a human is ticket 097, after 096
+/// found the IME's virtual-keyboard churn spinning Chrome's main thread.
+///
+/// Failure is a note, never a refusal: a viewer without composition is still a
+/// viewer, and pasting always works. The note goes where a person would look --
+/// stderr and the session log -- so the missing IME is not silent.
+let attachIme = () =>
+  switch NestedSessions.live() {
+  | Some(session) =>
+    switch Launch.attachIme(session.waylandDisplay) {
+    | None => ()
+    | Some(note) =>
+      Console.error(note)
+      switch Fs.appendFileSync(Fs.join(Config.stateDir.contents, "session.log"), note ++ "\n") {
+      | () => ()
+      | exception _ => ()
+      }
+    }
+  | None => ()
+  }
+
 /// Putting Chrome back into a window, filled in by `Browser` when it loads.
 ///
 /// A seam rather than a call, and the same one `Tabs.chrome` is: the body
@@ -261,6 +284,7 @@ let window = {
     // one if the endpoint behind it died -- the human is already looking at
     // "reconnecting", and `already open` would send them back to it.
     await requireVnc()
+    attachIme()
     let live = NestedSessions.live()
     let alreadyOpen = windowPresented()
     let ensured = await ensureViewer()
@@ -313,6 +337,7 @@ let link = {
   presented: () => false,
   present: async () => {
     await requireVnc()
+    attachIme()
     let live = NestedSessions.live()
     let ensured = await ensureViewer()
     `open ${pageUrl()} to take over the browser${await prepared(live)}${ensuredNote(ensured)}`
@@ -339,6 +364,7 @@ let none = {
     // same silent lie one layer down, in the one presenter whose whole reply
     // is an address.
     await requireVnc()
+    attachIme()
     let (host, port) = endpoint()
     `no viewer: nothing here can serve the noVNC page. wayvnc is ` ++
     `listening on ws://${host}:${port->Int.toString} -- point a noVNC at it`

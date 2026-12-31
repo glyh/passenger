@@ -312,15 +312,21 @@ own compositor sidesteps that whole class of breakage.
 
 The session borrows **the fcitx5 you are already running** -- not a second
 instance. fcitx5 exposes `OpenWaylandConnection` on its D-Bus interface for
-exactly this, one process serving several compositors, so the session starts by
-asking yours to attach to the nested display as well:
+exactly this, one process serving several compositors. The call is made when a
+viewer is actually presented to a human (`showBrowser`, `passenger show`), not
+when the session starts -- a hidden agent session never attaches an IME. Why it
+is not attached at start: tickets 096 and 097 found fcitx5's virtual-keyboard
+churn building a seat-capabilities storm that held Chrome's main thread at
+~96% of a core for half an hour. The one call is:
 
     dbus-send --session --dest=org.fcitx.Fcitx5 --type=method_call /controller \
-      org.fcitx.Fcitx.Controller1.OpenWaylandConnection string:"$WAYLAND_DISPLAY"
+      org.fcitx.Fcitx.Controller1.OpenWaylandConnection string:"<wayland display>"
 
 Which means your real config, your real learned dictionary, and whatever you
 changed this morning -- live, not copied. It also means nothing to tear down:
-fcitx5 drops the connection when the display goes away.
+fcitx5 drops the connection when the display goes away. The attach is
+idempotent; a failure (fcitx5 not running) is a note in the session log and on
+stderr, and the viewer is still shown.
 
 Sway offers the `text-input` and `input-method` protocols cage never did, and
 Chrome already speaks them, so that one call is the entire mechanism.
@@ -351,7 +357,8 @@ pasted, which the viewer's clipboard supports both ways.
                             stopped, and everything started with it torn down
                             (default 2700, 45 minutes; `0` never stops it)
     PASSENGER_IME           `fcitx5` (default), which asks the running one to
-                            serve the session too, or `none`
+                            serve the session when a viewer is presented,
+                            or `none`
     PASSENGER_WM            window backend
     PASSENGER_VNC_HOST/PORT default 127.0.0.1:5900 (websocket)
     PASSENGER_NOVNC_PORT    viewer page (default 6080)

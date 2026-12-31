@@ -1,8 +1,8 @@
 // The files that ship beside the code, and how to read one.
 //
 // Everything here is a template or a page rather than code: the viewer a human
-// takes the browser over in, and the session's own shell script, sway config and
-// IME snippet. They are *files* rather than string literals so a shell script can
+// takes the browser over in, and the session's own shell script and sway
+// config. They are *files* rather than string literals so a shell script can
 // be read, diffed and linted as one -- which is the C# side's reasoning, kept.
 //
 // What changes is how they are found. There they were embedded resources, so a
@@ -24,11 +24,11 @@
 
 /// The readable path an asset resolves to through the embedded map, or `None`.
 /// `read` falls back on this when there is no real `assets/` tree to join
-/// against; a test pins that the map covers all four names.
+/// against; a test pins that the map covers every name.
 let embedded = name => embeddedPaths->Dict.get(name)
 
 /// Where `assets/` is -- the directory *itself*, not the `web/` or `session/`
-/// subdirectory one of the four files lives in, because `read` joins this with
+/// subdirectory one of the files lives in, because `read` joins this with
 /// a path under `assets/` (e.g. `web/viewer.html`).
 ///
 /// Derived from an embedded path since ticket 083, and the arithmetic rests on
@@ -43,7 +43,7 @@ let embedded = name => embeddedPaths->Dict.get(name)
 ///     under a mangled `<stem>-<hash>.<ext>` name (`/$bunfs/root/viewer-a1b2.html`),
 ///     so there is no `web/` tail to strip and two `dirname`s would walk out of
 ///     the filesystem entirely. One `dirname` is then the directory that
-///     contains all four embedded files.
+///     contains all embedded files.
 ///
 /// If bun ever preserves the source layout inside the binary, the tail branch
 /// already covers it; if it ever mangles differently, the flat branch still
@@ -85,7 +85,7 @@ let root = () =>
 /// The tree join first: wherever a real `assets/` directory exists (node, and
 /// any run from source) this is the whole mechanism and the bytes are the ones
 /// on disk. The embedded map second, because inside a compiled binary the join
-/// cannot work -- bun flattens the four files under mangled names, so nothing
+/// cannot work -- bun flattens the files under mangled names, so nothing
 /// sits at `root()/web/viewer.html` -- and the map is where `root()`'s own
 /// answer came from.
 let read = name =>

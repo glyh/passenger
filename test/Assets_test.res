@@ -1,4 +1,4 @@
-// The four assets must resolve wherever this runs -- node today, a bun
+// The three assets must resolve wherever this runs -- node today, a bun
 // `--compile` binary when it ships as one file.
 //
 // The regression this guards: `root()` used to walk up from
@@ -13,7 +13,7 @@
 // `root()` is the `assets/` directory itself, `read` returns the expected bytes,
 // and the embedded map covers every name with the same bytes.
 
-let names = ["session/session.sh", "session/sway.conf", "session/ime.sh", "web/viewer.html"]
+let names = ["session/session.sh", "session/sway.conf", "web/viewer.html"]
 
 T.test("root() is the assets directory itself, not assets/web", () => {
   let root = Assets.root()
@@ -34,7 +34,6 @@ T.test("read returns the bytes of the named asset", () => {
   // line this asset exists to carry.
   T.ok(Assets.read("session/session.sh")->String.includes("'{vnc}'"))
   T.ok(Assets.read("session/sway.conf")->String.includes("default_border none"))
-  T.ok(Assets.read("session/ime.sh")->String.includes("fcitx5"))
   T.ok(Assets.read("web/viewer.html")->String.includes("passenger"))
 })
 

@@ -2,8 +2,8 @@
 id: 097
 title: Stop the Wayland seat event from spinning the browser main thread
 labels: [wayfinder:task]
-status: open
-assignee:
+status: closed
+assignee: lyh (via Claude)
 blocked_by: []
 ---
 
@@ -81,3 +81,28 @@ A reproducible session start (the spin is not guaranteed every run — the one
 we caught ran ~30 min and cleared itself) whose idle-minute Chrome main-thread
 CPU is a few percent, with `PASSENGER_IME` at its shipped default and Chinese
 composition still usable through the viewer in the case 066/067 care about.
+
+## Answer
+
+**Closed: the IME is now attached when a viewer is presented, not when the
+session starts.** `assets/session/ime.sh` and the `{ime}` placeholder are
+gone from the generated `session.sh`; `Launch.attachIme` runs the one
+`OpenWaylandConnection` call (`Launch.imeArgs`, pure and tested), and
+`Present` calls it from each presenter's `present()` after `requireVnc()` —
+which covers `showBrowser` and `passenger show`, and covers local window, web
+URL, and none-advice presenters. Hidden/agent-only sessions never attach.
+`PASSENGER_IME=none` skips it; duplicate calls are harmless (fcitx5 keeps one
+group — measured); if fcitx5 is not running, the viewer is still presented and
+the note goes to stderr and `session.log` (no silent missing IME).
+
+Verified on the real path with an isolated session (`PASSENGER_STATE=/tmp/rig097`,
+`PASSENGER_PRESENTER=none`, node source): before `showBrowser`, fcitx5 had no
+`wayland:<session display>` group; after `showBrowser`, `Group
+[wayland:wayland-2] has 2 InputContext(s)`; rig Chrome main thread 0% CPU.
+`npm test`: 208 pass, 0 fail.
+
+On the host, fcitx5's own `PersistentVirtualKeyboard=True` (direction 0) is
+also set, which independently keeps the virtual keyboard from churning on
+activate/deactivate. Neither fix is upstreamed; both should be reported
+(Chromium: seat-capabilities -> UpdateActivationState -> omnibox focus loop;
+fcitx5: per-activation virtual-keyboard churn default on sway).

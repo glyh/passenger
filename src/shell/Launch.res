@@ -89,12 +89,16 @@ let mode = "1280x720"
 
 let sessionScript = () => Assets.read("session/session.sh")
 
-/// Attaching the human's own IME to the session, or nothing at all.
+/// The human's own IME, told to attach to a session display only when a viewer
+/// is actually being put in front of someone.
 ///
-/// Without this a human handed the browser could not type Chinese into it: sway
-/// offers `text_input_v3` and `input_method_v2` since ticket 063, and nothing was
-/// there to *be* an input method. Chrome needed no argument -- it already speaks
-/// the protocol -- so the whole fix is one D-Bus call.
+/// Not at session start. fcitx5 creates and destroys `zwp_virtual_keyboard_v1`
+/// on every text-input activate/deactivate; on sway each create/remove moves a
+/// seat device and broadcasts `wl_seat.capabilities`, and Chrome answers every
+/// one of those with its activation/focus path -- a self-sustaining loop that
+/// held the browser main thread at ~96% of a core for half an hour (tickets
+/// 096/097). Hidden agent sessions never type through the IME, so the
+/// attachment belongs where a human is handed a viewer, not at start.
 ///
 /// **The human's own fcitx5, not a second one.** The first version started a
 /// private instance on a private bus, against a copy of `~/.config/fcitx5`, and
@@ -102,18 +106,21 @@ let sessionScript = () => Assets.read("session/session.sh")
 /// fcitx5 exposes `OpenWaylandConnection` for exactly this -- one process serving
 /// several compositors -- so the session gets the real config and the real
 /// learned dictionary, live.
-let imeScript = () => Assets.read("session/ime.sh")
-
-/// The IME lines for a session, or a comment saying why there are none.
 ///
-/// No IME is an ordinary outcome rather than a failure: `PASSENGER_IME=none` asks
-/// for none, and a machine whose fcitx5 is not running answers the call with an
-/// error the log records. Pure, and separated from the PATH lookup, so both
-/// answers are testable wherever the suite happens to run.
-let imeSection = (command, ~available) =>
-  command == "none" || command == "" || !available
-    ? "# no input method (PASSENGER_IME)"
-    : imeScript()
+/// Pure, so the suite can pin the call without needing a session bus.
+let imeArgs = display => [
+  "--session",
+  "--dest=org.fcitx.Fcitx5",
+  "--type=method_call",
+  "/controller",
+  "org.fcitx.Fcitx.Controller1.OpenWaylandConnection",
+  `string:${display}`,
+]
+
+/// Whether an IME should be asked for at all. Pure, and separated from the PATH
+/// lookup, so both answers are testable wherever the suite happens to run.
+let wantsIme = (command, ~available) =>
+  command != "none" && command != "" && available
 
 /// The sway config, which exists to make sway behave like the kiosk cage was.
 ///
@@ -164,6 +171,26 @@ let which = program =>
       }
     )
     found.contents
+  }
+
+/// Ask the running fcitx5 to serve one session display.
+///
+/// No IME is an ordinary outcome rather than a failure: `PASSENGER_IME=none`
+/// asks for none, and a machine whose fcitx5 is not running answers the call
+/// with an error. The caller decides how to say so (Present logs it and shows
+/// the viewer anyway); `None` means there is nothing to complain about.
+let attachIme = display =>
+  switch Config.imeCommand.contents {
+  | "none" | "" => None
+  | command =>
+    if !wantsIme(command, ~available=which("dbus-send")->Option.isSome) {
+      Some("no IME: dbus-send is not on PATH")
+    } else {
+      switch Proc.status("dbus-send", imeArgs(display)) {
+      | Some(0) => None
+      | _ => Some("no IME: fcitx5 did not answer on the session bus")
+      }
+    }
   }
 
 /// The wayvnc the session runs, resolved so that `available`, the check in
@@ -263,7 +290,6 @@ let nested = {
       ->Array.concat(platform)
       ->Array.concat(argv->Array.slice(~start=1, ~end=argv->Array.length))
     let quoted = full->Array.map(a => `'${a}'`)->Array.join(" ")
-    let ime = imeSection(Config.imeCommand.contents, ~available=which("dbus-send")->Option.isSome)
 
     // Which wayvnc runs is decided here and written into the script below: the
     // bare word that used to stand there asked the PATH question a third time
@@ -298,7 +324,6 @@ let nested = {
       sessionSh(),
       sessionScript()
       ->String.replaceAll("{state}", Config.stateDir.contents)
-      ->String.replaceAll("{ime}", ime)
       ->String.replaceAll("{ctl}", ctl)
       ->String.replaceAll("{host}", Config.vncHost.contents)
       ->String.replaceAll("{port}", port->Int.toString)

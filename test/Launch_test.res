@@ -131,20 +131,32 @@ T.testAsync("the host's chrome flags file is kept out of the session", async () 
 
 T.test("the ime is the human's own", () => {
   // Not a second instance: the fcitx5 already running for the human's desktop is
-  // asked to serve this display as well, so the session gets the real config and
-  // the real learned dictionary rather than a copy.
-  let section = Launch.imeSection("fcitx5", ~available=true)
-  T.ok(section->String.includes("OpenWaylandConnection"))
-  T.ok(section->String.includes("$WAYLAND_DISPLAY"))
-  T.ok(!(section->String.includes("dbus-run-session")))
-  T.ok(!(section->String.includes("XDG_CONFIG_HOME")))
+  // asked to serve a session display as well, so the session gets the real
+  // config and the real learned dictionary rather than a copy. The call is
+  // made when a viewer is presented, not at session start (096/097).
+  let args = Launch.imeArgs("wayland-4")
+  T.ok(args->Array.join(" ")->String.includes("org.fcitx.Fcitx.Controller1.OpenWaylandConnection"))
+  T.ok(args->Array.join(" ")->String.includes("string:wayland-4"))
+  T.ok(args->Array.join(" ")->String.includes("--dest=org.fcitx.Fcitx5"))
+  T.ok(!(args->Array.join(" ")->String.includes("dbus-run-session")))
+  T.ok(!(args->Array.join(" ")->String.includes("XDG_CONFIG_HOME")))
 })
 
 T.test("no ime is an ordinary outcome", () => {
   // Asked for none, and none to be had: both are a session that simply cannot
   // compose, which is what every session was before ticket 066.
-  T.ok(!(Launch.imeSection("none", ~available=true)->String.includes("dbus-run-session")))
-  T.ok(!(Launch.imeSection("fcitx5", ~available=false)->String.includes("dbus-run-session")))
+  T.ok(!Launch.wantsIme("none", ~available=true))
+  T.ok(!Launch.wantsIme("fcitx5", ~available=false))
+  T.ok(Launch.wantsIme("fcitx5", ~available=true))
+})
+
+T.testAsync("the session script does not attach an ime at start", async () => {
+  // 096: attaching fcitx5 at session start gave Chrome's main thread a seat
+  // capability storm for half an hour. The generated script must carry no
+  // OpenWaylandConnection call now; only presenter.present() attaches.
+  let (_, _, script) = await planned()
+  T.ok(!(script->String.includes("OpenWaylandConnection")))
+  T.ok(!(script->String.includes("dbus-send")))
 })
 
 T.testAsync("no placeholder survives into what is written", async () => {
