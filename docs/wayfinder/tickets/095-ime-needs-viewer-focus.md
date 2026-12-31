@@ -2,7 +2,7 @@
 id: 095
 title: IME input does not work until the viewer window takes focus
 labels: [wayfinder:task]
-status: open
+status: closed
 assignee: lyh (via Claude)
 blocked_by: []
 ---
@@ -76,3 +76,35 @@ three is the cause fixed, or the finding that it is fcitx5's own cross-display
 candidate-window behaviour and cannot be fixed from this repo. Keep the
 existing behaviour when it works: nothing here may make focus stealing worse
 for a human who is already typing in another window.
+
+## Answer
+
+**Closed: the viewer page now re-focuses the canvas whenever its window takes
+keyboard focus — and the original first-attempt failure did not reproduce
+under the current code.**
+
+What was measured: an isolated setup (own outer sway standing in for the host
+display, viewer Chrome on it at 1280x720, a fresh passenger session with the
+nested sway/Chrome, fcitx5 attached by `showBrowser` via the new 097 path, a
+`data:` page with a focused textarea). Before any click: outer sway had the
+viewer focused, nested sway had Chrome focused (`swaymsg -t get_tree`), and
+typing through the noVNC viewer page (`page.keyboard`) produced `abc`, then
+after Ctrl+Space `nihao` + Space committed `你好` into the nested textarea —
+first attempt, no retry. So hypotheses 2 and 3 did not reproduce here; the
+2026-12-28 report overlapped 096's fcitx virtual-keyboard seat storm (fixed by
+097 attach-on-present plus `PersistentVirtualKeyboard=True`), which is the
+likely cause of the transient failure.
+
+The real hole was hypothesis 1: `viewer.html` called `rfb.focus()` only once,
+inside the RFB `connect` handler, while the only `window` `focus` listener
+called `pushHostClipboard()`. A viewer launched unfocused therefore connected
+while unfocused and never re-focused its canvas when the window later gained
+focus. Fixed in `assets/web/viewer.html`: `onWindowFocus` calls `rfb.focus()`
+and `pushHostClipboard()`, registered on `window` focus and removed on RFB
+disconnect (also stops leaking a listener per reconnect). Verified live via
+CDP: blur the canvas -> `BODY`, dispatch window `focus` -> `CANVAS`. Test added
+in `test/Webserve_test.res`; `npm test` 209 pass.
+
+Not measured: on the real host compositor (the check used a headless sway), or
+the exact screen coordinates of fcitx5's candidate popup (the committed text
+and preedit were correct; popup placement was not observed).

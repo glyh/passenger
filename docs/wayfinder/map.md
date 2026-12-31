@@ -1260,3 +1260,11 @@ get](tickets/020-how-thin-can-this-layer-get.md).
   `PersistentVirtualKeyboard=True` is also set. Live check: no fcitx group for
   the session display before `showBrowser`, `Group [wayland:wayland-2] has 2
   InputContext(s)` after, rig Chrome 0% CPU; 208 tests green.
+- [IME input does not work until the viewer window takes focus](tickets/095-ime-needs-viewer-focus.md)
+  — **closed: `viewer.html` re-focuses the canvas when its window takes focus
+  again.** A first-attempt re-test on an isolated outer sway + viewer Chrome +
+  fresh session produced English and `你好` through fcitx5 on the first try
+  (nested sway already had Chrome focused), so the transient 12-28 failure was
+  most likely 096's seat storm; the real hole was that only `connect` called
+  `rfb.focus()` and the `window` focus listener pushed clipboard only. Fixed and
+  checked live (blur -> BODY, window focus -> CANVAS); 209 tests green.

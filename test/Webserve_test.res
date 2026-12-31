@@ -44,6 +44,16 @@ T.test("the viewer page ships with the code", () =>
   T.ok(Webserve.page()->String.includes("<"))
 )
 
+T.test("the viewer page re-focuses its canvas when the window takes focus", () => {
+  // Ticket 095: a viewer launched without keyboard focus connected while
+  // unfocused, so rfb.focus() on connect did not leave the canvas focused when
+  // the window finally gained focus -- the page's only window focus listener
+  // pushed the clipboard and never called rfb.focus() again.
+  let page = Webserve.page()
+  let tail = page->String.split("window.addEventListener('focus'")->Array.get(1)->Option.getOr("")
+  T.ok(tail->String.includes("rfb.focus()"))
+})
+
 T.test("the page this build serves is recognised as ours", () =>
   // The mark is an identity claim, so it has to hold against the page this build
   // actually hands out -- otherwise the check ticket 058 added would call our own

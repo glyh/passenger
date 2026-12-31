@@ -106,7 +106,18 @@
         // clipboard, just less well.
       }
     };
-    window.addEventListener('focus', pushHostClipboard);
+    // The canvas has to be re-focused whenever the *window* takes keyboard
+    // focus, not only when the connection opens: a viewer launched without
+    // focus still connects, calls rfb.focus() while unfocused, and then a
+    // window that gains focus later had no focus handler of its own -- the
+    // first IME composition after that landed nowhere (ticket 095). This is
+    // also where the host clipboard is read, since that is the moment after
+    // someone copied something elsewhere and came back to use it.
+    const onWindowFocus = () => {
+      rfb.focus();
+      pushHostClipboard();
+    };
+    window.addEventListener('focus', onWindowFocus);
 
     rfb.addEventListener('connect', () => {
       status.hidden = true;
@@ -120,6 +131,7 @@
       // The session outlives the window: the compositor and Chrome keep running
       // while nobody is looking, so a dropped connection is worth retrying
       // rather than reporting as the end of anything.
+      window.removeEventListener('focus', onWindowFocus);
       status.hidden = false;
       status.textContent = 'reconnecting…';
       setTimeout(connect, 1000);
