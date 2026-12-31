@@ -139,6 +139,11 @@ still no virtual keyboard, sway 0%. So Chrome is needed for the loop, fcitx5
 for the virtual-keyboard churn. Rig cleaned up; the shared session was never
 touched.
 
-Fix candidate: fcitx5's `WaylandIM/PersistentVirtualKeyboard=True` in
-`~/.config/fcitx5/conf/waylandim.conf` (needs an fcitx5 restart, not yet
-tested). See 097.
+Fix confirmed on the same rig: fcitx5's `PersistentVirtualKeyboard=True` in
+`~/.config/fcitx5/conf/waylandim.conf` — written **sectionless** (`[WaylandIM]`
+makes fcitx ignore it; `busctl ... GetConfig fcitx://config/addon/waylandim`
+shows the live value), then an fcitx5 restart. After re-attaching fcitx5 to the
+rig display: Chrome 2%, sway 0%, `get_seats` capabilities steady at 2, and the
+`wlr_virtual_keyboard_v1` device persists (created once, never destroyed). The
+setting is the human's own fcitx config and applies to every Wayland display
+fcitx serves. See 097 for the passenger-side hardening.

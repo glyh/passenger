@@ -49,18 +49,13 @@ minute at idle CPU?
 
 ## Directions, none decided
 
-0. **The obvious candidate: fcitx5's own workaround.**
-   `~/.config/fcitx5/conf/waylandim.conf` with `[WaylandIM]` and
-   `PersistentVirtualKeyboard=True` stops fcitx creating/destroying the
-   virtual keyboard on activate/deactivate (option says "Need restart").
-   That file is the human's fcitx config, not passenger state, and the
-   option affects every compositor the human uses; it has not been tested
-   against the spin yet, nor whether anything on the host depends on the
-   default. If it works, passenger can document it as the requirement or
-   carry a check/notice in `session.log` (it can read the config via
-   `dbus-send ... GetConfig` once an instance has it? or read the file).
-   Also worth an upstream fcitx5 question: why is create/destroy per
-   activation still the default when the option's own note names sway.
+0. **DONE for the host, and it works: fcitx5's own workaround.**
+   `~/.config/fcitx5/conf/waylandim.conf` = `PersistentVirtualKeyboard=True`
+   (sectionless; an `[WaylandIM]` header is silently ignored) + fcitx5
+   restart. Re-tested with the rig: Chrome 2%, sway 0%, seat capabilities
+   steady at 2, `wlr_virtual_keyboard_v1` persists. Applied on this host
+   2026-12-31. That file is the human's fcitx config, not passenger state;
+   the option affects every Wayland display fcitx serves.
 1. **Make the IME attachment view-scoped rather than session-scoped.** Only
    issue `OpenWaylandConnection` when a viewer is actually going to be shown
    (`showBrowser` / the handoff path), or in a session started by `show`.
